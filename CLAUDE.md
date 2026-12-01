@@ -29,6 +29,16 @@ variable it reads, a pod field it writes, a Role rule, a probe or a timeout.
 It is read from crane 3.8.0's code and lists where crane contradicts this
 project.
 
+**`TAURUS_CLOUD_INTERNALS.md`** — read it before you rely on what happens inside an
+engine pod: how a run starts and ends, its exit code, the JMeter heap, CA
+trust, proxy, secrets, the hosts an engine calls. It is read from the
+`v4:2.4.540-reduced` image and lists where the engine contradicts this project.
+
+**`TAURUS_BZT_INTERNALS.md`** — read it before you write or judge a Taurus
+YAML: every executor's keys, defaults, tool versions in the engine image, what
+each honours or ignores, and what BlazeMeter overrides. It is read from the
+`bzt` code in that image, with the gettaurus.org docs compared.
+
 **`LIVE_RIG.md`** — read it before running `livetest`, verifying a virtual
 service by hand, releasing an agent, or freeing local disk for a cluster. It
 holds the run command, what each flag proves, how to read an engine run, the
@@ -215,10 +225,13 @@ frontend/ (React)  →  bzm_opl_gen/ui_dist (committed build)
   `overrideCPU/overrideMemory`, when set, become the limits
   (`resolve_engine_limits`) and replace the requests (measured: 1/4096 gave
   requests {1, 4Gi}); unset everywhere, crane uses 250m/256Mi.
-- **With no `engineXmx`, Taurus sizes the JMeter heap itself**, on the java
-  command line inside the engine, never in the pod spec. Measured at 2/8Gi:
-  `-Xms3328m -Xmx6656m` (81% of the limit), beside a second JVM (`jetpack.jar`)
-  with no `-Xmx`. Read the heap from the running process, not the pod.
+- **With no `engineXmx`, the JMeter heap comes from BlazeMeter's run
+  configuration** (`settings.env.JVM_ARGS` in the custom config the engine
+  downloads), on the java command line inside the engine, never in the pod
+  spec. No code in the engine image sizes it (`jmeter.sh` defaults to 1g).
+  Measured at 2/8Gi: `-Xms3328m -Xmx6656m` (81% of the limit), beside a second
+  JVM (`jetpack.jar`) with no `-Xmx`, whose default ceiling is 25% of the
+  limit. Read the heap from the running process, not the pod.
 - **Crane's readiness does not test BlazeMeter during startup.** Measured on
   crane 3.8.0: with an unreachable proxy crane hangs at its first call (the
   startup connectivity check) and the pod stays `1/1 Ready`; only the heartbeat

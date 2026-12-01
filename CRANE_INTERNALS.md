@@ -343,6 +343,12 @@ Fields read from `runContainer`: `name`, `image`, `command`, `environment`,
 - Job: `backoffLimit: 0`; `ttlSecondsAfterFinished: 60` on Kubernetes 1.23 and
   later. KM:564-584
 - The object name is the command's `name`; the container is `ctr-<name>`.
+- L: a live engine (`r-v4-<id>-0-0-c`, engine 2.4.533) was a Job: `restartPolicy:
+  Never`, `terminationGracePeriodSeconds: 30`, `command:
+  ["/usr/local/bztcloud/cloud-launcher.sh"]` with two URL `args`, no ports, no
+  volumes but the service account token. Crane deleted it one second after the
+  engine's last log line, on BlazeMeter's remove command. See
+  [TAURUS_CLOUD_INTERNALS.md](TAURUS_CLOUD_INTERNALS.md#how-a-test-runs).
 - `test-job-<uuid>` runs crane's own image with `echo 'Test Job'`, **no
   resources and no securityContext**. A LimitRange or an admission policy
   applies to it. KM:586-618
@@ -426,8 +432,10 @@ that does not inject seccomp. L (`restricted` refused the engines on kind)
   60 s, timeout 15 s, 3 failures. Readiness: the same script; period 1 s,
   timeout 5 s, 60 failures. KM:672-695
 - preStop: `/pre-stop-hook.sh` if the image has it, else success. KM:698-700.
-  The `FailedPreStopHook` event on every engine therefore comes from the
-  engine image. L (event), I (cause)
+  The engine image `v4:2.4.540-reduced` has neither `/pre-stop-hook.sh` nor
+  `/healthcheck.sh` (M, [TAURUS_CLOUD_INTERNALS.md](TAURUS_CLOUD_INTERNALS.md)), so the
+  `FailedPreStopHook` event on every engine does not come from an engine
+  script. Its cause is open. L (event)
 - `containerPort` for each exposed port; no `hostPort` on Kubernetes.
 
 ## Service pool (Kubernetes)
@@ -628,8 +636,11 @@ it; no run in this project did. What each does, read from its own code, is in
 - Which BlazeMeter action sends torero or richrach to a private location.
 - Whether a `ValidationError` from the SV expose service at start ends crane.
   The call has no local handler. I: it is fatal.
-- Where `bzm_common_library` sends the log upload, and its credentials. The
-  library was not extracted.
+- Where `bzm_common_library` sends the log upload, and its credentials. Crane's
+  copy was not extracted. The engine image's copy (0.2.22) uploads to an
+  S3-compatible bucket with credentials from
+  `GET {A_ENVIRONMENT}/api/v4/credentials/s3-creds/<harbor>/<ship>`; see
+  [TAURUS_CLOUD_INTERNALS.md](TAURUS_CLOUD_INTERNALS.md#the-shared-library-and-cranes-log-upload).
 - What BlazeMeter does with `ACCESS_HOSTNAME_OVERRIDE` and the load-balancer
   port overrides on Kubernetes.
 - Whether the overlap of two cranes during a Kubernetes self-update produces

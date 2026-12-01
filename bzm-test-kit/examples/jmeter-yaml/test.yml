@@ -1,0 +1,26 @@
+# JMeter, no JMX: Taurus builds the JMeter plan from these requests.
+execution:
+- executor: jmeter
+  concurrency: 2
+  ramp-up: 30s
+  hold-for: 2m
+  scenario: main
+
+scenarios:
+  main:
+    default-address: https://blazedemo.com
+    think-time: 1s
+    retrieve-resources: false   # do not fetch images, CSS and scripts
+    requests:
+    - label: home
+      url: /
+      assert:
+      - Welcome to the Simple Travel Agency!
+    - label: find flights
+      url: /reserve.php
+      method: POST
+      body:
+        fromPort: Paris
+        toPort: London
+      assert:
+      - Flights from Paris to London

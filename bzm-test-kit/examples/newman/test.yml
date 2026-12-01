@@ -1,0 +1,9 @@
+# Postman collection run by Newman. Honours iterations only.
+execution:
+- executor: newman
+  iterations: 1
+  scenario: main
+
+scenarios:
+  main:
+    script: blazedemo-collection.json

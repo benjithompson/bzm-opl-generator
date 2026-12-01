@@ -1,0 +1,13 @@
+# Gatling (3.9.5 in the engine). The simulation reads the load from Java
+# system properties that Taurus sets: concurrency, ramp-up, hold-for.
+execution:
+- executor: gatling
+  concurrency: 2
+  ramp-up: 30s
+  hold-for: 2m
+  scenario: main
+
+scenarios:
+  main:
+    script: BlazedemoSimulation.scala
+    simulation: BlazedemoSimulation

@@ -1,0 +1,11 @@
+# Robot Framework with SeleniumLibrary. executor: selenium with runner: robot
+# puts chromedriver on PATH.
+execution:
+- executor: selenium
+  runner: robot
+  iterations: 1
+  scenario: main
+
+scenarios:
+  main:
+    script: blazedemo.robot
