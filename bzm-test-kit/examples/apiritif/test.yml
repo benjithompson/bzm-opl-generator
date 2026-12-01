@@ -1,0 +1,24 @@
+# Apiritif: HTTP requests in YAML, run by Python. Good for API functional tests.
+# In a load run, Apiritif reports each request by its URL.
+execution:
+- executor: apiritif
+  concurrency: 2
+  ramp-up: 30s
+  hold-for: 2m
+  scenario: main
+
+scenarios:
+  main:
+    default-address: https://blazedemo.com
+    think-time: 1s
+    requests:
+    - url: /
+      assert:
+      - contains: [Welcome to the Simple Travel Agency!]
+    - url: /reserve.php
+      method: POST
+      body:
+        fromPort: Paris
+        toPort: London
+      assert:
+      - contains: [Flights from Paris to London]

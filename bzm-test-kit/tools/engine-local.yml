@@ -1,0 +1,14 @@
+# Load this file LAST to run a test in BlazeMeter's engine image without a
+# BlazeMeter session: bzt test.yml engine-local.yml
+# It turns off the engine services that call BlazeMeter. Never upload it.
+modules:
+  cloud-utils:
+    class: bzt.engine.Service
+  periodic-uploader:
+    class: bzt.engine.Service
+  initial-uploader:
+    class: bzt.engine.Service
+  secrets-folders-cleaner:
+    class: bzt.engine.Service
+  console:
+    disable: true
