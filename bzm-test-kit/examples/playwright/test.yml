@@ -1,0 +1,12 @@
+# Playwright Test (1.63 in the engine). playwright.config.ts must sit
+# beside the spec. browser must name a project in that config.
+execution:
+- executor: playwright
+  concurrency: 1   # Playwright workers
+  iterations: 1
+  scenario: main
+
+scenarios:
+  main:
+    script: blazedemo.spec.ts
+    browser: chromium

@@ -1,0 +1,18 @@
+# TestNG. The engine has TestNG 7.10 but not two jars it needs: upload
+# jcommander.jar (1.82) and slf4j-api.jar (1.7.36), from Maven Central.
+# TestNG 7.10 also needs Java 11 or later; the engine default is Java 8.
+execution:
+- executor: testng
+  iterations: 1   # testng honours iterations and hold-for only
+  scenario: main
+
+scenarios:
+  main:
+    script: BlazedemoTest.java
+    additional-classpath:
+    - jcommander.jar
+    - slf4j-api.jar
+
+modules:
+  version-switch:
+    switch-java: 11   # BlazeMeter engine service; ignored on a laptop

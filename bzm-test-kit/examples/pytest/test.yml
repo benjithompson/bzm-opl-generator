@@ -1,0 +1,10 @@
+# pytest: each test function is one sample.
+execution:
+- executor: pytest
+  concurrency: 1   # pytest-xdist workers
+  hold-for: 2m     # or: iterations: 10
+  scenario: main
+
+scenarios:
+  main:
+    script: test_blazedemo.py

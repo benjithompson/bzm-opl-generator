@@ -1,0 +1,41 @@
+# Load and user experience together: JMeter makes the load, one Selenium
+# browser measures the pages at the same time. This is the shape of the
+# Chrome extension's "JMeter & Selenium combined" export.
+execution:
+- executor: jmeter
+  concurrency: 2
+  ramp-up: 30s
+  hold-for: 2m
+  scenario: load
+- executor: selenium
+  concurrency: 1
+  hold-for: 2m
+  scenario: browser
+
+scenarios:
+  load:
+    default-address: https://blazedemo.com
+    think-time: 1s
+    retrieve-resources: false
+    requests:
+    - label: home
+      url: /
+    - label: find flights
+      url: /reserve.php
+      method: POST
+      body:
+        fromPort: Paris
+        toPort: London
+  browser:
+    browser: Chrome
+    timeout: 10s
+    requests:
+    - label: ux home
+      actions:
+      - go(https://blazedemo.com/)
+      - waitForByCSS(input[type=submit], visible): 10s
+    - label: ux find flights
+      actions:
+      - clickByCSS(input[type=submit])
+      - waitForByCSS(table.table, visible): 10s   # wait for the next page
+      - assertTitle(BlazeDemo - reserve)

@@ -1,0 +1,13 @@
+# Siege: a list of URLs (GET only), no ramp-up.
+execution:
+- executor: siege
+  concurrency: 2
+  hold-for: 1m
+  scenario: main
+
+scenarios:
+  main:
+    think-time: 1s
+    requests:
+    - https://blazedemo.com/
+    - https://blazedemo.com/reserve.php

@@ -1,0 +1,18 @@
+{
+  "info": {
+    "name": "blazedemo",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "home",
+      "request": {"method": "GET", "url": "https://blazedemo.com/"},
+      "event": [
+        {
+          "listen": "test",
+          "script": {"exec": ["pm.test('status 200', () => pm.response.to.have.status(200));"]}
+        }
+      ]
+    }
+  ]
+}

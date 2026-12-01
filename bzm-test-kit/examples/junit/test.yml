@@ -1,0 +1,10 @@
+# JUnit 4. Taurus compiles the .java file; the run uses Java 8.
+execution:
+- executor: junit
+  concurrency: 1
+  hold-for: 2m   # or: iterations: 10
+  scenario: main
+
+scenarios:
+  main:
+    script: BlazedemoTest.java
