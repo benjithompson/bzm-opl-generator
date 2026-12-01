@@ -90,4 +90,4 @@ Give the user:
 | `docs/from-a-recording.md` | The three Chrome extension outputs and the fix list for each |
 | `docs/patterns.md` | Snippets: location, CSV data, correlation, assertions, transactions, think time, secrets, throughput, Java version |
 | `docs/troubleshooting.md` | Symptom, cause and fix for failed runs |
-| `reference/` | The full engine and Taurus internals, with evidence. Read only when the docs above do not answer the question |
+| `../TAURUS_BZT_INTERNALS.md`, `../TAURUS_CLOUD_INTERNALS.md` | The full Taurus and engine internals, with evidence. Read only when the docs above do not answer the question |

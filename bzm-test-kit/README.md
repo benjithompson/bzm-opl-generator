@@ -66,6 +66,9 @@ engine services that call BlazeMeter; never upload it.
 docs/        rules and facts, one page per question
 examples/    one folder per executor; each holds test.yml and its files
 tools/       engine-check.sh and engine-local.yml
-reference/   the full engine and Taurus internals behind docs/
 .claude/     the bzm-test skill and the bzm-test-builder agent
 ```
+
+The full engine and Taurus internals behind `docs/` are in the repository
+root: [`TAURUS_BZT_INTERNALS.md`](../TAURUS_BZT_INTERNALS.md) and
+[`TAURUS_CLOUD_INTERNALS.md`](../TAURUS_CLOUD_INTERNALS.md).

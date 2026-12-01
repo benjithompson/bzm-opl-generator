@@ -2,7 +2,9 @@
 
 This page gives the rules that a test author must know. Each rule comes from
 the engine code (BlazeMeter engine image `v4:2.4.540-reduced`, Taurus 1.17.1)
-or from a live run. The full evidence is in [`../reference/`](../reference/).
+or from a live run. The full evidence is in
+[`TAURUS_BZT_INTERNALS.md`](../../TAURUS_BZT_INTERNALS.md) and
+[`TAURUS_CLOUD_INTERNALS.md`](../../TAURUS_CLOUD_INTERNALS.md).
 
 Marks: **M** = read in the engine code or image. **L** = seen in a live run.
 **D** = BlazeMeter or Taurus documentation only. **I** = inferred, not

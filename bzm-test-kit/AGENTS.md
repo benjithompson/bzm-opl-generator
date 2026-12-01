@@ -6,8 +6,9 @@ and on BlazeMeter, at 1 user.
 
 - To build or fix a test, follow `.claude/skills/bzm-test/SKILL.md` (the
   `bzm-test` skill; the `bzm-test-builder` agent runs it).
-- `docs/` holds the rules and facts the skill points to. `reference/` holds the
-  full internals they were drawn from.
+- `docs/` holds the rules and facts the skill points to. The full internals
+  they were drawn from are `../TAURUS_BZT_INTERNALS.md` and
+  `../TAURUS_CLOUD_INTERNALS.md`.
 
 ## Changing the kit
 
