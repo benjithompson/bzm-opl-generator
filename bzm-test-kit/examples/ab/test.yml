@@ -1,0 +1,11 @@
+# ApacheBench: one URL, GET only, no ramp-up. Results have no response codes.
+execution:
+- executor: ab
+  concurrency: 2
+  hold-for: 1m
+  scenario: main
+
+scenarios:
+  main:
+    requests:
+    - https://blazedemo.com/

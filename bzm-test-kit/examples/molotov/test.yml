@@ -1,0 +1,11 @@
+# Molotov: async Python load test.
+execution:
+- executor: molotov
+  concurrency: 2
+  ramp-up: 10s
+  hold-for: 1m   # required: with no duration the run ends at once
+  scenario: main
+
+scenarios:
+  main:
+    script: loadtest.py

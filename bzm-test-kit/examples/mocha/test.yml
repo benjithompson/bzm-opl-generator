@@ -1,0 +1,9 @@
+# Mocha (Node 20). Honours iterations and hold-for only.
+execution:
+- executor: mocha
+  iterations: 1
+  scenario: main
+
+scenarios:
+  main:
+    script: test.js

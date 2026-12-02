@@ -1,0 +1,12 @@
+# JMeter with an existing JMX (a recording or a hand-built plan).
+# The load here replaces the thread group settings in the JMX.
+execution:
+- executor: jmeter
+  concurrency: 2
+  ramp-up: 30s
+  hold-for: 2m
+  scenario: main
+
+scenarios:
+  main:
+    script: blazedemo.jmx

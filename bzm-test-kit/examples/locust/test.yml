@@ -1,0 +1,12 @@
+# Locust: the load comes from this file, the user behaviour from locustfile.py.
+execution:
+- executor: locust
+  concurrency: 2
+  ramp-up: 30s
+  hold-for: 2m   # required: with no duration Locust stops after 10 s
+  scenario: main
+
+scenarios:
+  main:
+    default-address: https://blazedemo.com   # becomes the Locust host
+    script: locustfile.py

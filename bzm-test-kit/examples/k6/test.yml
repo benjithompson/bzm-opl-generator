@@ -1,0 +1,11 @@
+# k6 (2.3 in the engine). Keep hold-for longer than ramp-up.
+execution:
+- executor: k6
+  concurrency: 2
+  ramp-up: 30s
+  hold-for: 2m
+  scenario: main
+
+scenarios:
+  main:
+    script: script.js

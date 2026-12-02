@@ -1,0 +1,10 @@
+# Selenium with your own Python script (unittest). executor: selenium puts
+# chromedriver on PATH; executor: apiritif does not.
+execution:
+- executor: selenium
+  iterations: 1
+  scenario: main
+
+scenarios:
+  main:
+    script: test_blazedemo.py

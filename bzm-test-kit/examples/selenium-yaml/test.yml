@@ -1,0 +1,23 @@
+# Selenium in YAML: browser actions, no code. This is the format the
+# BlazeMeter Chrome extension exports for Selenium.
+execution:
+- executor: selenium
+  iterations: 1
+  scenario: main
+
+scenarios:
+  main:
+    browser: Chrome   # the default is Firefox
+    timeout: 10s
+    requests:
+    - label: home
+      actions:
+      - go(https://blazedemo.com/)
+      - waitForByCSS(input[type=submit], visible): 10s
+    - label: find flights
+      actions:
+      - selectByName(fromPort): Paris
+      - selectByName(toPort): London
+      - clickByCSS(input[type=submit])
+      - waitForByCSS(table.table, visible): 10s   # wait for the next page
+      - assertTitle(BlazeDemo - reserve)
