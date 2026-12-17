@@ -275,10 +275,12 @@ cluster autoscaler place pods by requests: with crane's own default of
 several land where two fit, and a run competing for CPU it was never given
 reports wrong numbers, not merely slow ones.
 
-**A location's `overrideCPU` / `overrideMemory` replace the requests.** A
-location at `overrideCPU: 1` / `overrideMemory: 4096` with a 2 CPU / 8Gi bundle
-produces `requests {cpu: 1, memory: 4Gi}` against `limits {cpu: 2, memory:
-8Gi}`. Leave them unset, or set them to the engine size. `overrideMemory` is in
+**Under the helm-crane chart, a location's `overrideCPU` / `overrideMemory`
+replace the requests.** A location at `overrideCPU: 1` / `overrideMemory: 4096`
+with a 2 CPU / 8Gi bundle produces `requests {cpu: 1, memory: 4Gi}` against
+`limits {cpu: 2, memory: 8Gi}`. Leave them unset, or set them to the engine
+size. The manifests set `KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS`, which
+keeps their own requests whatever the location says. `overrideMemory` is in
 MB; a value that looks like GB is probably a typo.
 
 **A LimitRange cannot do it.** `defaultRequest` only fills fields a pod leaves

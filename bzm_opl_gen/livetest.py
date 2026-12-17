@@ -4,7 +4,7 @@ comes online in the customer's BlazeMeter account.
 Two rigs, picked off the bundle (bundle_check.bundle_platform): `run()` applies
 manifests to a cluster, `run_compose()` starts a docker bundle with
 `docker compose up -d`. Both succeed on the same fact, wait_online: BlazeMeter
-reports the ship idle/running with a fresh heartbeat, which proves image pull,
+reports the agent idle/running with a fresh heartbeat, which proves image pull,
 RBAC, SCC, egress and credentials together. The compose path proves pull,
 egress and credential only (see docs/live-test.md).
 
@@ -157,7 +157,7 @@ def ensure_minikube(insecure_registry=None, cni=None, announce=True):
 
 
 def policy_enforced():
-    """Is there a CNI in the cluster that actually enforces NetworkPolicy?"""
+    """Is there a CNI in the cluster that enforces NetworkPolicy?"""
     out = kube.quiet(["kubectl", "-n", "kube-system", "get", "pods",
                       "-l", "k8s-app=calico-node", "-o", "name"])
     return bool(out.stdout.strip())
@@ -251,7 +251,7 @@ def ensure_proxy(cluster, user=None, password=None, timeout=60):
     """
     kube.run(["docker", "rm", "-f", PROXY_NAME], check=False, capture=True)
     cmd = ["docker", "run", "-d", "--name", PROXY_NAME,
-           # mitmdump's flow log is block-buffered without a tty; we parse it.
+           # The rig reads mitmdump's flow log, block-buffered without a tty.
            "-e", "PYTHONUNBUFFERED=1", PROXY_IMAGE, "mitmdump"]
     if user:
         cmd += ["--proxyauth", f"{user}:{password}" if password else user]
@@ -327,7 +327,7 @@ def proxy_overlay(host, port, ca_pem, user=None, password=None,
     mode = {
         "existing": {"ca_existing_configmap": bundle_check.CA_RIG_CONFIGMAP,
                      "ca_configmap_key": bundle_check.CA_RIG_KEY},
-        # Not `ca-bundle.crt` (the fallback), so the key must really land.
+        # Not the fallback `ca-bundle.crt`, so a pass proves the key is honoured.
         "file": {"ca_bundle_slot": True, "ca_cert_file": bundle_check.CA_RIG_KEY},
         "inline": {"ca_bundle": ca_pem},
     }[ca_mode]
@@ -362,8 +362,8 @@ def ensure_ca_configmap(cli, namespace, ca_pem, name=None, key=None):
 
 
 def verify_proxy_reachable(host, cluster, user=None, password=None):
-    """CONNECT through the proxy from the node and require the attempt in OUR
-    proxy's log: another listener on that address would answer identically."""
+    """CONNECT through the proxy from the node and require the attempt in this
+    rig's proxy log: another listener on that address would answer the same."""
     if cluster != "minikube":
         return True
     creds = f"{user}:{password}@" if user else ""
@@ -670,7 +670,7 @@ def assert_engine_exited_cleanly(client, master_id):
 
     The Taurus exit code in the run's events is the only signal. Measured on
     memory-starved engines: every one reached ENDED with zero failures, and the
-    starved runs showed *better* latency than a healthy one, because an engine
+    starved runs showed better latency than a healthy one, because an engine
     that dies early only samples the gentle part of the ramp:
 
         limit    samples   avg     exit
@@ -1120,7 +1120,7 @@ def deploy(manifest_dir, namespace, cluster="current", insecure_registry=None):
 
 
 def wait_online(client, harbor_id, ship_id, timeout=600, poll=15):
-    """Poll BlazeMeter until the ship is idle/running with a heartbeat newer
+    """Poll BlazeMeter until the agent is idle/running with a heartbeat newer
     than the start of the wait."""
     start = time.time()
 
@@ -1273,7 +1273,7 @@ def run(client, manifest_dir, namespace, harbor_id, ship_id,
         facts=None, local_registry=None,
         local_proxy=None, proxy_user=None, proxy_pass=None, regenerate=None,
         negative_control_check=True, opts=None, contain_egress=False,
-        run_test=None, engine_cpu="1", engine_mem="4Gi", ca_mode=None):
+        run_test=None, engine_cpu="2", engine_mem="8Gi", ca_mode=None):
     """Deploy the manifests in `manifest_dir` and verify the agent comes online.
 
     regenerate(overlay) -- re-renders the manifests with extra generate()

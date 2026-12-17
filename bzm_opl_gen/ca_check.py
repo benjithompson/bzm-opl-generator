@@ -1,4 +1,4 @@
-"""Does a CA bundle verify the TLS chain this network actually presents?
+"""Does a CA bundle verify the TLS chain this network presents?
 
 A TLS-inspecting proxy re-signs every connection with the customer's own CA, so
 whether a bundle is right is a property of their network, not of the file. For

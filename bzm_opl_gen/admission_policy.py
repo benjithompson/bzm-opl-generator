@@ -19,11 +19,11 @@ import json
 import re
 
 from . import evidence
-from .bundle_options import (DEFAULT_OPTIONS, engine_request_quantities,
+from .bundle_options import (DEFAULT_OPTIONS, crane_engine_requests,
                              engine_size)
 from .facts import select_images
 from .footprint import (CRANE_CPU_LIMIT, CRANE_CPU_REQUEST, CRANE_MEM_LIMIT,
-                        CRANE_MEM_REQUEST, PUBLIC_REGISTRY, engine_requests)
+                        CRANE_MEM_REQUEST, PUBLIC_REGISTRY)
 from .image_registry import composed_image_ref, crane_image
 from .quantity import format_cpu, format_memory, parse_cpu, parse_memory
 from .verdict import FAIL, PASS, WARN, Check
@@ -275,7 +275,7 @@ def bundle_pods(facts, opts, limitranges):
     crane_ref, engine_refs = _image_refs(facts, opts)
     restricted = opts.get("restrict_engines", True)
     cpu, mem = engine_size(opts)
-    req_cpu, req_mem = engine_requests(facts, engine_request_quantities(opts))
+    req_cpu, req_mem = crane_engine_requests(facts, opts)
     lr_requests, lr_limits = _limitrange_defaults(limitranges)
     safe = dict.fromkeys(TRAITS, True)
     crane = Pod("crane", "crane's own pod", FAIL,

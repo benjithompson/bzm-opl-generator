@@ -2,9 +2,9 @@
 own pool.
 
 The scheduler and autoscaler place on requests. The bundle sets engine requests
-equal to the limits, unless the location's overrideCPU/overrideMemory replace
-them, so the recipe states that and backs it with the pool's maxPods, a node
-pool property no manifest can set.
+equal to the limits (manifests pin them; under the helm chart the location's
+overrideCPU/overrideMemory replace them), so the recipe states that and backs
+it with the pool's maxPods, a node pool property no manifest can set.
 """
 
 from .bundle_options import (cli, crane_scheduling, engine_scheduling,
@@ -81,9 +81,13 @@ def nodepools_md(facts, o):
         "",
         "The scheduler and cluster autoscaler place pods by their **requests**.",
         f"This bundle sets each engine's requests equal to its limits ({format_cpu(cpu)} / {format_memory(mem)}),",
-        "so the autoscaler adds one node per engine. If the location sets",
-        "`overrideCPU` / `overrideMemory` in BlazeMeter, those replace the",
-        f"requests: leave them unset, or set them to {format_cpu(cpu)} and {mem // (1024 ** 2)} (MB).",
+        "so the autoscaler adds one node per engine.",
+        *(["`KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS` keeps the location's",
+           "`overrideCPU` / `overrideMemory` in BlazeMeter from changing them."]
+          if o["output_format"] == "manifests" else
+          ["If the location sets `overrideCPU` / `overrideMemory` in BlazeMeter,",
+           "those replace the requests: leave them unset, or set them to",
+           f"{format_cpu(cpu)} and {mem // (1024 ** 2)} (MB)."]),
         "",
         "## 2. Cap engines per node with maxPods",
         "",

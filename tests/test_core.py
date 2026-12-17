@@ -323,6 +323,29 @@ def test_facts_warnings_name_a_refused_image_list():
                for w in core.facts_warnings(facts))
 
 
+@pytest.mark.parametrize("over, named", [
+    ({"override_cpu": 1}, ["overrideCPU"]),
+    ({"override_memory": 4096}, ["overrideMemory"]),
+    ({"override_cpu": 1, "override_memory": 4096}, ["overrideCPU", "overrideMemory"]),
+])
+def test_facts_warnings_name_a_location_override_below_the_engine_floor(over, named):
+    facts = dict(core.manual_facts("H1", "S1", pin=False)["facts"], **over)
+    said = [w for w in core.facts_warnings(facts) if "engine minimum" in w]
+    assert len(said) == 1
+    for field in named:
+        assert field in said[0]
+
+
+@pytest.mark.parametrize("over", [
+    {"override_cpu": 2, "override_memory": 8192},
+    {"override_cpu": 4, "override_memory": 16384},
+    {"override_cpu": None, "override_memory": None},
+])
+def test_facts_warnings_are_silent_on_overrides_at_or_above_the_floor(over):
+    facts = dict(core.manual_facts("H1", "S1", pin=False)["facts"], **over)
+    assert core.facts_warnings(facts) == []
+
+
 def test_build_bundle_refuses_a_relative_out_dir_before_minting():
     client = FakeClient()
     with pytest.raises(core.BadRequest, match="absolute"):
@@ -819,7 +842,8 @@ def test_zip_keeps_the_chart_directory():
         FACTS, {"namespace": "ns1", "output_format": "helm"}, client=None)
     names = zipfile.ZipFile(
         io.BytesIO(core.zip_bundle(files, "bzm-opl-ns1"))).namelist()
-    assert "bzm-opl-ns1/helm/templates/deployment.yaml" in names
+    assert f"bzm-opl-ns1/{bundle_names.CHART_DIR}/templates/crane.yaml" in names
+    assert f"bzm-opl-ns1/{bundle_names.HELM_VALUES_FILE}" in names
 
 
 def test_zip_filename_names_the_namespace():
@@ -1562,6 +1586,18 @@ def test_update_location_reports_a_field_the_account_did_not_store():
     assert out["changed"] == {"threads_per_engine": 1000}
     assert out["ignored"] == ["override_cpu"]
     assert out["after"]["override_cpu"] is None
+
+
+@pytest.mark.parametrize("over", [{"override_memory": 4096},
+                                  {"override_cpu": 1}])
+def test_update_location_refuses_an_override_below_the_engine_floor(over):
+    """Refused before any call: the account is never read or written."""
+    class Untouchable:
+        def __getattr__(self, name):
+            pytest.fail(f"update_location called the client ({name})")
+
+    with pytest.raises(core.BadRequest, match="engine minimum"):
+        core.update_location(Untouchable(), "h1", **over)
 
 
 def test_update_location_re_reads_rather_than_trusting_the_write():

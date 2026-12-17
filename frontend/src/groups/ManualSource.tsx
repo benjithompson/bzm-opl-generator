@@ -1,5 +1,5 @@
-// The harbor id, ship id and token BlazeMeter shows on an agent, typed by hand,
-// for an account nobody here can reach. Only their shape is checked
+// The location id (harbor_id), agent id (ship_id) and token BlazeMeter shows
+// on an agent, typed by hand, for an account nobody here can reach. Only their shape is checked
 // (manualIds.ts). None is required: a location that does not exist yet has no
 // ids, so an empty box shows the marker the bundle will carry instead. What the
 // location runs is declared on the configure step.
@@ -31,16 +31,16 @@ export function ManualSource(props: {
         from BlazeMeter&apos;s public registry, which can take a few seconds.
       </p>
 
-      <Field label="Harbor ID (private location)"
-        hint="HARBOR_ID — identifies the location the agent joins. 24 hex characters">
+      <Field label="Location ID (harbor_id)"
+        hint="HARBOR_ID in the install command: the private location the agent joins. 24 hex characters">
         {/* Whitespace is stripped: the install command wraps when copied. */}
         <TextInput mono placeholder={marker(HARBOR.key)}
           value={props.harborId} onChange={(v) => props.onHarborId(tidy(v))} />
         <Complaint rule={HARBOR} value={props.harborId} />
       </Field>
 
-      <Field label="Ship ID (agent)"
-        hint="SHIP_ID — this agent's own identity, and part of the Deployment's selector">
+      <Field label="Agent ID (ship_id)"
+        hint="SHIP_ID in the install command: this agent's own identity. 24 hex characters">
         <TextInput mono placeholder={marker(SHIP.key)}
           value={props.shipId} onChange={(v) => props.onShipId(tidy(v))} />
         <Complaint rule={SHIP} value={props.shipId} />
@@ -48,14 +48,15 @@ export function ManualSource(props: {
 
       {/* Masked, like the connected token field. */}
       <Field label="Auth token"
-        hint="AUTH_TOKEN — goes into the Secret. Anyone holding it can register as this agent.">
+        hint="AUTH_TOKEN in the install command. Anyone holding it can register as this agent.">
         <SecretInput placeholder={marker(TOKEN.key)}
           value={props.authToken} onChange={(v) => props.onAuthToken(tidy(v))} />
         <Complaint rule={TOKEN} value={props.authToken} />
       </Field>
 
-      {/* The configure step's blank-field sentence: amber, since this is the
-          deliberate state before a location exists. */}
+      {/* The one sentence about blank ids and token: the server's warnings
+          leave them out. Amber, since this is the deliberate state before a
+          location exists. */}
       {blanks.length > 0 && (
         <Callout tone="amber" className="text-xs">
           {placeholderWarning(blanks)}

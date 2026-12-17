@@ -6,7 +6,8 @@ ConfigMap built from it, and carries neither. inject: OpenShift fills a labeled
 ConfigMap with the cluster trust bundle.
 """
 
-from .bundle_names import CA_CONFIGMAP, CHART_DIR, DOCKER_RUN_FILE
+from .bundle_names import (CA_CONFIGMAP, CHART_DIR, DOCKER_RUN_FILE,
+                           HELM_AWS_CA_FILE, HELM_CA_FILE)
 from .bundle_options import DEFAULT_OPTIONS, ignored_options
 from .markers import is_placeholder, marker
 
@@ -127,9 +128,9 @@ def ca_slot_notice(options):
              f"carries {marker('ca_cert_file')} -- nobody has said what the "
              f"certificate is called")
     builds = {
-        "helm": (f"Put the PEM in {CHART_DIR}/ under that name; helm install "
-                 f"builds the {CA_CONFIGMAP} ConfigMap from it, and refuses "
-                 f"while it is missing."),
+        "helm": (f"Copy the PEM into {CHART_DIR}/ as {HELM_CA_FILE} and "
+                 f"{HELM_AWS_CA_FILE}; without them the chart installs an "
+                 f"empty CA bundle."),
         "docker": (f"Put the PEM beside ./{DOCKER_RUN_FILE}, which refuses to "
                    f"start without it."),
         "manifests": (f"Create the {CA_CONFIGMAP} ConfigMap from it before "

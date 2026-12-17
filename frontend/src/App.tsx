@@ -63,6 +63,8 @@ export default function App({ api }: { api: Api }) {
   const [who, setWho] = useState<{ email: string; keyId: string } | null>(null);
   // Shared by every way of connecting, so it also guards re-entry.
   const [connecting, setConnecting] = useState(false);
+  // The connect dialog, opened from the Account menu or from step 1.
+  const [connectOpen, setConnectOpen] = useState(false);
 
   // -- account tree ----------------------------------------------------------
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -108,8 +110,8 @@ export default function App({ api }: { api: Api }) {
 
   // -- options ---------------------------------------------------------------
   const {
-    svConst, ignored, reservedEnv, slotMinimums, placeholderSources,
-    functionalities, build,
+    svConst, ignored, reservedEnv, slotMinimums, engineMinimum,
+    placeholderSources, functionalities, build,
   } = useServedTables(api);
   const {
     options, setOptions, patch, set, applyDefaults, grpOn, setGrpOn, flipGroup,
@@ -389,9 +391,13 @@ export default function App({ api }: { api: Api }) {
   const ships: Ship[] = location?.ships ?? [];
 
   // Read off the list rather than facts, so a settings save shows here at once.
-  const engineSize = useMemo(
-    () => sizeStatement(raw("engine_cpu_limit"), raw("engine_mem_limit"), location),
-    [raw, location]);
+  // Nothing is stated until the engine minimum is read.
+  const engineNote = useMemo(
+    () => (engineMinimum
+      ? sizeStatement(raw("engine_cpu_limit"), raw("engine_mem_limit"),
+                      location, format, engineMinimum).text || null
+      : null),
+    [raw, location, format, engineMinimum]);
 
   useEffect(() => {
     setShipId(null); setFacts(null); clearStatus(); setShowCreateShip(false);
@@ -638,7 +644,7 @@ export default function App({ api }: { api: Api }) {
   const namespaceOk = !applies("namespace") || !!txt("namespace");
   const saOk = !applies("service_account_name") || serviceAccountOk(options);
   const saCreate = options.service_account_create !== false;
-  const tokenPlan = downloadPlan(preview.previewToken);
+  const tokenPlan = downloadPlan(preview.previewToken, !!txt("auth_token"));
   const locUnclaimed = unclaimedFuncIds(facts?.func_ids, functionalities, funcIds);
   // Options set for a functionality the location does not run are cleared; the
   // switch that would clear them is not on screen.
@@ -863,6 +869,7 @@ export default function App({ api }: { api: Api }) {
             saved={savedSizings ?? []} setSaved={setSavedSizings}
             // The engine size is the bundle's own option, edited from here too.
             setEngine={(cpu, mem) => patch({ engine_cpu_limit: cpu, engine_mem_limit: mem })}
+            floor={engineMinimum}
             // An integer option: generate() refuses a string.
             setPerNode={(v) => set("engines_per_node", v.trim() ? Number(v) : null)} />
           <AgentPanel
@@ -870,6 +877,7 @@ export default function App({ api }: { api: Api }) {
             source={{
               mode: sourceMode, switchTo: switchMode,
               manual, setManual, who,
+              openConnect: () => setConnectOpen(true),
               manualReading, manualWarnings,
             }}
             locations={{
@@ -928,8 +936,7 @@ export default function App({ api }: { api: Api }) {
             applies={applies}
             grpOn={grpOn} grpRequired={sv.groupRequired}
             grpDeclined={sv.groupDeclined}
-            // Docker carries no limits pair, so no size is stated for it.
-            engineNote={applies("engine_cpu_limit") ? engineSize.text : null}
+            engineNote={engineNote}
             flipGroup={(id, on) => flipGroup(id, on, !!sv.groupRequired[id])}
             groupBody={groupBody} envArea={envArea}
             incomplete={incomplete} blanks={blanks}
@@ -977,7 +984,8 @@ export default function App({ api }: { api: Api }) {
             <span className="text-bzm">BlazeMeter</span> OPL Generator
           </h1>
           <span className="text-xs text-slate-400 truncate">
-            private-location Kubernetes / OpenShift manifests, from your real account
+            private-location agents as Kubernetes / OpenShift manifests,
+            helm-crane values or a docker run script, from your real account
           </span>
         </div>
       </header>
@@ -1007,7 +1015,8 @@ export default function App({ api }: { api: Api }) {
               setWorkspaceId={setWorkspaceId} workspacesBusy={workspacesBusy}
               keyPath={keyPath} setKeyPath={setKeyPath}
               connect={connect}
-              connecting={connecting} collapsed={!navOpen} />
+              connecting={connecting} collapsed={!navOpen}
+              connectOpen={connectOpen} setConnectOpen={setConnectOpen} />
           } />
         <div className="grow min-w-0 overflow-y-auto">{body}</div>
         {/* Only beside the view that produces manifests. */}

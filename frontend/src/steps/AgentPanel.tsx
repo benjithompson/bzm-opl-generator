@@ -33,6 +33,8 @@ interface SourceHandover {
   setManual: (f: (m: ManualIds) => ManualIds) => void;
   /** Who the page is connected as; the key itself is the Account menu's. */
   who: { email: string; keyId: string } | null;
+  /** Open the connect dialog, the same one the Account menu opens. */
+  openConnect: () => void;
   /** Manual entry's facts are being read (the server asks the public
    *  registry, which takes seconds). */
   manualReading: boolean;
@@ -256,6 +258,19 @@ export function AgentPanel({
 
   return (
     <div className="space-y-3">
+      {/* Connecting is the first thing this step needs, so it is offered here
+          and not only in the Account menu. */}
+      {!source.who && (
+        <Callout tone="amber">
+          <div className="flex items-center gap-3 flex-wrap">
+            <p className="text-xs text-amber-900 grow min-w-0">
+              Connect a BlazeMeter API key to pick a location and agent from
+              your account. Without one, enter the values manually.
+            </p>
+            <Button onClick={source.openConnect}>Connect</Button>
+          </div>
+        </Callout>
+      )}
       <SegmentedControl
         value={source.mode}
         onChange={(v) => source.switchTo(v as "connect" | "manual")}
@@ -264,7 +279,7 @@ export function AgentPanel({
             hint: "Pick a location and agent; a new agent's token is issued once, when you create it.",
             // Nothing to pick from without a key.
             disabledReason: source.who ? undefined
-              : "connect an account first — the key at the foot of the menu" },
+              : "connect an API key first" },
           { value: "manual", label: "Enter values manually",
             hint: "For an account you cannot reach — generation only, nothing is checked." },
         ]} />
@@ -382,7 +397,7 @@ export function AgentPanel({
             </div>
           </SubSection>
 
-          <SubSection title="Agent (ship)" done={!!agents.id} {...fold("agent")}
+          <SubSection title="Agent" done={!!agents.id} {...fold("agent")}
             summary={agents.id
               ? (ships.find((x) => x.id === agents.id)?.name ?? agents.id)
               : (location ? "none selected" : "pick a location first")}

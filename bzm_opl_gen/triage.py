@@ -37,7 +37,14 @@ DEFAULT_SINCE = "1h"
 DEFAULT_LOG_LINES = 500
 EVIDENCE_CHARS = 400
 
-CRANE_LABEL = ("role", "role-crane")
+# Crane's `role` label: role-crane in the manifests, <release>-role (crane-role
+# by default) beside `crane: ready` in BlazeMeter's helm-crane chart.
+CRANE_ROLES = frozenset({"role-crane", "crane-role"})
+CRANE_READY = ("crane", "ready")
+# Crane's container: bzm-crane-<ship> in the manifests and BlazeMeter's kubectl
+# manifest, crane-container in helm-crane.
+CRANE_CONTAINER_PREFIX = "bzm-crane-"
+CRANE_CONTAINER = "crane-container"
 
 # Crane by its label, then the names crane gives the pods it creates
 # (engines r-v4-<id>-0-0-c-<suffix>, housekeeping test-job-<suffix>).
@@ -586,11 +593,25 @@ Signal = collections.namedtuple(
     "Signal", "source reason text object subject role count warning")
 
 
+def is_crane_container(name):
+    name = name or ""
+    return name == CRANE_CONTAINER or name.startswith(CRANE_CONTAINER_PREFIX)
+
+
+def crane_labelled(labels):
+    """Whether `labels` carry one of crane's role labels."""
+    role = labels.get("role") or ""
+    return role in CRANE_ROLES or (role.endswith("-role")
+                                   and labels.get(CRANE_READY[0]) == CRANE_READY[1])
+
+
 def pod_role(pod):
     meta = pod.get("metadata") or {}
     name = meta.get("name") or ""
     labels = meta.get("labels") or {}
-    if labels.get(CRANE_LABEL[0]) == CRANE_LABEL[1] or CRANE_NAME.match(name):
+    containers = (pod.get("spec") or {}).get("containers") or []
+    if (crane_labelled(labels) or CRANE_NAME.match(name)
+            or any(is_crane_container(c.get("name")) for c in containers)):
         return "crane"
     if TEST_JOB_NAME.match(name):
         return "test-job"
@@ -598,6 +619,10 @@ def pod_role(pod):
         return "engine"
     if labels.get(service_virt.SV_POD_NAME_LABEL):
         return "mock"
+    # Weakest: the bundles label crane's pod ship_id; crane labels the pods it
+    # creates BZM_SHIP_ID.
+    if labels.get("ship_id"):
+        return "crane"
     return "other"
 
 
@@ -808,9 +833,9 @@ def startup_hang_signals(logs, pods, now):
 
 
 def service_account_signals(signals, service_accounts):
-    """Each event naming a ServiceAccount that was missing, renamed by whether
-    it exists now: {name: True} exists, False is absent, None or no entry
-    could not be read (gather puts the reason in `unread`)."""
+    """Each event naming a missing ServiceAccount, its reason set by whether
+    the account exists now: {name: True} exists, False is absent, None or no
+    entry could not be read (gather puts the reason in `unread`)."""
     out = []
     for s in signals:
         m = SA_LOOKUP.search(s.text) if s.source == "event" else None

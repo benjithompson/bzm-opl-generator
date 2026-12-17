@@ -8,6 +8,7 @@ while the engines crane spawns get their environment from crane.
 import re
 from urllib.parse import quote
 
+from .bundle_options import ignored_options
 from .ca_trust import CA_MODES
 
 
@@ -89,6 +90,7 @@ _ENV_OWNERS = {
     "KUBERNETES_RESOURCES_LIMITS_CPU": "engine_cpu_limit",
     "KUBERNETES_RESOURCES_LIMITS_MEMORY": "engine_mem_limit",
     # Engine requests follow the limits (bundle_options.engine_request).
+    "KUBERNETES_RESOURCES_ALLOCATION_MODE": "engine_cpu_limit",
     "KUBERNETES_RESOURCES_DEFAULT_CPU": "engine_cpu_limit",
     "KUBERNETES_RESOURCES_DEFAULT_MEM": "engine_mem_limit",
     "KUBERNETES_REQUESTS_EPHEMERAL_STORAGE": "engine_ephemeral_request_mb",
@@ -110,8 +112,11 @@ def extra_env(o):
     the order given.
 
     Refuses a malformed name, a non-scalar value, or a name the generator
-    writes itself, naming the owning option where there is one.
+    writes itself, naming the owning option where there is one. Empty for a
+    format that ignores extra_env.
     """
+    if "extra_env" in ignored_options(o):
+        return {}
     raw = o.get("extra_env") or {}
     if not isinstance(raw, dict):
         raise ValueError("extra_env: expected an object of NAME: value pairs, "

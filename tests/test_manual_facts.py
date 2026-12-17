@@ -89,8 +89,8 @@ def test_a_full_bundle_generates_from_nothing_else():
 def test_it_also_generates_a_chart():
     files = _gen(facts_mod.manual(H, S), output_format="helm")
     assert bundle_names.HELM_VALUES_FILE in files
-    v = yaml.safe_load(files[bundle_names.HELM_VALUES_FILE])
-    assert v["harborId"] == H and v["shipId"] == S and v["authToken"] == "TOK"
+    secret = yaml.safe_load(files[bundle_names.SECRET_FILE])["stringData"]
+    assert secret == {"AUTH_TOKEN": "TOK", "HARBOR_ID": H, "SHIP_ID": S}
 
 
 def test_crane_image_floats_because_nothing_can_pin_it():
@@ -317,7 +317,9 @@ def test_the_helm_format_serves_a_mock_location_typed_by_hand():
     f = facts_mod.manual(H, S, func_ids=["mockServices"])
     files = _gen(f, output_format="helm", sv_ingress="nginx",
                  sv_subdomain="apps.example.com", sv_tls_secret="wc")
-    assert "ingress: \"nginx\"" in files[bundle_names.HELM_VALUES_FILE]
+    sv = yaml.safe_load(files[bundle_names.HELM_VALUES_FILE])["service_virtualization"]
+    assert (sv["enable"], sv["ingressType"]) == (True, "nginx")
+    assert sv["web_expose_subdomain"] == "apps.example.com"
 
 
 # -- reading a real agent's inventory -----------------------------------------

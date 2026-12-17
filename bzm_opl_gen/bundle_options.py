@@ -6,7 +6,7 @@ DEFAULT_OPTIONS, so readers use `o.get`.
 """
 
 from .footprint import (ENGINE_DEFAULT_CPU, ENGINE_DEFAULT_MEM,
-                        ENGINE_MIN_DERIVED_MEM_MB)
+                        ENGINE_MIN_CPU_MILLI, ENGINE_MIN_MEM_MB, engine_requests)
 from .markers import is_placeholder
 from .quantity import format_cpu, format_memory, parse_cpu, parse_memory
 
@@ -67,7 +67,7 @@ DEFAULT_OPTIONS = {
     "engines_per_node": None,
     # CA trust: at most one mode (see ca_trust.CA_MODES).
     "ca_bundle": None,               # inline PEM -> generator creates the ConfigMap
-    "ca_bundle_slot": False,         # the certificate is a *file*, named below
+    "ca_bundle_slot": False,         # the certificate is a file, named below
     "ca_existing_configmap": None,   # name of a ConfigMap the platform team owns/rotates
     "ca_configmap_key": None,        # bundle file key within it (default ca-bundle.crt)
     # The certificate's file name: the ConfigMap key, the mounted file and the
@@ -103,7 +103,23 @@ SV_DOCKER_IGNORED = {
 # core.ignored_options(), which the configure page hides fields by.
 IGNORED_BY_FORMAT = {
     "manifests": dict(SV_DOCKER_IGNORED),
-    "helm": dict(SV_DOCKER_IGNORED),
+    "helm": {
+        **SV_DOCKER_IGNORED,
+        "extra_env": "the helm-crane chart has no field for extra agent "
+                     "variables; use --format manifests to set them",
+        "cluster_rbac": "the helm-crane chart always creates the nodes "
+                        "ClusterRole",
+        "service_type": "the helm-crane chart sets CLUSTERIP with service "
+                        "virtualization on, and leaves crane's default "
+                        "(NODEPORT) otherwise",
+        "sv_istio_gateway": "the helm-crane chart creates its own Gateway, "
+                            "<release>-gateway",
+        "crane_ephemeral_storage": "the helm-crane chart has no ephemeral-"
+                                   "storage field for crane's own pod",
+        "registry_auth": "the helm-crane chart has no registry credentials; "
+                         "use pull_secret",
+        "ca_configmap_key": "the helm-crane chart names its CA files itself",
+    },
     "docker": {
         "platform": "there is no OpenShift/Kubernetes distinction on a docker host",
         "openshift_cluster": "there is no cluster, so no oc and no Route",
@@ -144,7 +160,7 @@ IGNORED_BY_FORMAT = {
 
 # Options this generator no longer has, as {option: sentence for whoever set
 # it}. Set to anything but off, one is refused, never ignored. Off is what
-# every bundle does now, so an older profile.json that records it replays.
+# every bundle does, so an older profile.json that records it replays.
 RETIRED_OPTIONS = {
     "crane_hook": "crane_hook was removed: bundles no longer carry the "
                   "crane-hook check pod. Remove crane_hook from the options "
@@ -190,21 +206,46 @@ def _quantity(o, key, default, parse, ignored=False):
 
 
 def engine_size(o):
-    """(cpu_millicores, mem_bytes) one engine claims.
+    """(cpu_millicores, mem_bytes) one engine claims, as both request and limit.
 
-    A format that ignores the limits gets the defaults, never the values, so it
-    neither refuses nor reports a size it does not carry.
+    ValueError, naming the option, for a size below ENGINE_MIN_CPU_MILLI /
+    ENGINE_MIN_MEM_MB. A format that ignores the limits gets the defaults.
     """
     ignored = ignored_options(o)
-    return (_quantity(o, "engine_cpu_limit", ENGINE_DEFAULT_CPU, parse_cpu,
-                      "engine_cpu_limit" in ignored),
-            _quantity(o, "engine_mem_limit", ENGINE_DEFAULT_MEM, parse_memory,
-                      "engine_mem_limit" in ignored))
+    cpu = _quantity(o, "engine_cpu_limit", ENGINE_DEFAULT_CPU, parse_cpu,
+                    "engine_cpu_limit" in ignored)
+    mem = _quantity(o, "engine_mem_limit", ENGINE_DEFAULT_MEM, parse_memory,
+                    "engine_mem_limit" in ignored)
+    if cpu < ENGINE_MIN_CPU_MILLI:
+        raise ValueError(
+            f"engine_cpu_limit: {format_cpu(cpu)} is below BlazeMeter's engine "
+            f"minimum of {format_cpu(ENGINE_MIN_CPU_MILLI)} CPU. Leave it unset "
+            f"for the default, or set a larger value.")
+    if mem < ENGINE_MIN_MEM_MB * 1024 ** 2:
+        raise ValueError(
+            f"engine_mem_limit: {format_memory(mem)} is below BlazeMeter's "
+            f"engine minimum of {format_memory(ENGINE_MIN_MEM_MB * 1024 ** 2)}. "
+            f"Leave it unset for the default, or set a larger value.")
+    return cpu, mem
+
+
+def location_override_below_floor(facts):
+    """The location's overrideCPU/overrideMemory that are set and smaller than
+    an engine needs, as [(field, value)]. Crane takes them over the bundle's
+    engine requests unless the bundle sets KUBERNETES_RESOURCES_ALLOCATION_MODE
+    to LIMITS."""
+    out = []
+    cpu, mem = facts.get("override_cpu"), facts.get("override_memory")
+    if cpu and float(cpu) * 1000 < ENGINE_MIN_CPU_MILLI:
+        out.append(("overrideCPU", cpu))
+    if mem and int(mem) < ENGINE_MIN_MEM_MB:
+        out.append(("overrideMemory", mem))
+    return out
 
 
 def engine_request(o):
     """(cpu, memory MiB) crane requests for each engine: the engine limits, so
-    the scheduler and autoscaler place engines by what they actually use.
+    the scheduler and autoscaler place engines by what they use.
     Emitted as KUBERNETES_RESOURCES_DEFAULT_CPU/_MEM (memory is an integer in
     MiB, as BlazeMeter's own chart writes it)."""
     cpu, mem = engine_size(o)
@@ -217,24 +258,41 @@ def engine_request_quantities(o):
     return cpu, f"{mib}Mi"
 
 
+def location_sets_requests(facts, o):
+    """Whether the location's overrideCPU/overrideMemory, not the bundle,
+    decide the engine requests. Manifests set
+    KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS, so the bundle's requests
+    stand; the helm-crane chart has no field for that mode."""
+    fmt = o.get("output_format") or DEFAULT_OPTIONS["output_format"]
+    return fmt != "manifests" and bool(
+        facts.get("override_cpu") or facts.get("override_memory"))
+
+
+def crane_engine_requests(facts, o):
+    """(cpu, memory) quantities crane requests for each engine pod with this
+    bundle on this location."""
+    bundle = engine_request_quantities(o)
+    return engine_requests(facts, bundle) if location_sets_requests(facts, o) else bundle
+
+
 def resolve_engine_limits(facts, o):
     """The engine limits the location implies, as an options patch.
 
-    overrideCPU/overrideMemory are the engine's requests, so a bundle carrying
-    a different limit packs engines by the wrong size. An explicit option wins,
-    then the overrides, then the default the emitters apply. generate() merges
-    the patch into the options, so profile.json replays the derived value.
-    overrideMemory is MB, read as Mi.
+    A location's overrideCPU/overrideMemory larger than the default become the
+    engine size, so requests and limits agree. Smaller ones are never used:
+    the engine stays at the floor and facts_warnings names the setting. An
+    explicit option wins over both. overrideMemory is MB, read as Mi.
     """
     patch = {}
     if "engine_cpu_limit" in ignored_options(o):
         return patch
     cpu = facts.get("override_cpu")
     mem = facts.get("override_memory")
-    if not o.get("engine_cpu_limit") and cpu:
+    if (not o.get("engine_cpu_limit") and cpu
+            and float(cpu) * 1000 > ENGINE_MIN_CPU_MILLI):
         patch["engine_cpu_limit"] = format_cpu(int(round(float(cpu) * 1000)))
     if (not o.get("engine_mem_limit") and mem
-            and int(mem) >= ENGINE_MIN_DERIVED_MEM_MB):
+            and int(mem) > ENGINE_MIN_MEM_MB):
         patch["engine_mem_limit"] = format_memory(int(mem) * 1024 * 1024)
     return patch
 
@@ -350,8 +408,7 @@ def auto_update(o):
     Unset is off, unlike BlazeMeter's own manifest: with the updater on, crane
     takes field ownership of its Deployment's image and strategy, and the next
     `helm upgrade` fails on a conflict --force-conflicts cannot resolve. `.get`
-    because older profile.json files lack the key; the chart's
-    `bzm-opl.autoUpdate` resolves it the same way.
+    because older profile.json files lack the key.
     """
     chosen = o.get("auto_update")
     if isinstance(chosen, bool):

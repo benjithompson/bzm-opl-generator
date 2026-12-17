@@ -9,16 +9,18 @@ import textwrap
 
 from . import plan
 from .bundle_names import (CA_CONFIGMAP, CHART_DIR, DOCKER_CA_FILE,
+                           HELM_AWS_CA_FILE, HELM_CA_FILE,
                            DOCKER_RUN_FILE, MIRROR_SCRIPT_FILE,
                            NODEPOOLS_FILE, PROFILE_FILE,
                            docker_container_name)
 from .bundle_options import (DEFAULT_OPTIONS, cli, engine_request, engine_size,
                              ignored_options, is_openshift,
+                             location_override_below_floor,
                              separate_pools, service_account)
 from .ca_trust import ca_cfg
 from .facts import runs_engine
 from .footprint import ENGINE_DISK_GB, ENGINE_TMP_GB, PUBLIC_REGISTRY
-from .markers import MARKER_PATTERN, helm_token_at_install, marker
+from .markers import MARKER_PATTERN, marker
 from .quantity import format_cpu, format_memory
 from .required_fields import (PLACEHOLDER_REFUSED_BY_API,
                               PLACEHOLDER_SOURCE, placeholder_fields)
@@ -84,23 +86,14 @@ def placeholder_block(facts, o, where=()):
                     else "is not a legal Kubernetes name or label value")
                  + ", so the API server rejects the object and names the "
                    "field.")
-    elif o["output_format"] == "helm":
-        stops = "`helm install` refuses it and names the field."
     else:
         stops = (f"Some markers apply without error and fail only once the "
                  f"agent runs, so check with "
                  f"`grep -rl '{MARKER_PATTERN}' *.yaml` before applying.")
-    # A chart's absent token is in no row and carries no marker, so it is said
-    # here or the count reads as complete.
-    also = ""
-    if o["output_format"] == "helm" and helm_token_at_install(o):
-        also = (" The AUTH_TOKEN is not among them and not in this bundle at "
-                "all: pass it with "
-                "`--set-string authToken=...` in the Deploy command below.")
     quote = textwrap.fill(
         f"**This bundle is not finished.** {subject} instead of a value. "
         f"{stops} Fill {'them' if n > 1 else 'it'} in, or re-generate "
-        f"with {'them' if n > 1 else 'it'} set.{also}",
+        f"with {'them' if n > 1 else 'it'} set.",
         width=76, break_on_hyphens=False)
     quoted = "\n".join("> " + ln for ln in quote.splitlines())
     return f"""
@@ -131,10 +124,11 @@ def ca_slot_block(o):
                 f"to start without it.")
         cmd = ""
     elif o["output_format"] == "helm":
-        lead = (f"**This bundle names a certificate it does not carry.** Put "
-                f"the PEM in `{CHART_DIR}/` as `{name}`, beside `Chart.yaml`, "
-                f"and install as normal. The chart builds the `{CA_CONFIGMAP}` "
-                f"ConfigMap from it and refuses to install without it.")
+        lead = (f"**This bundle names a certificate it does not carry.** Copy "
+                f"the PEM into `{CHART_DIR}/` twice, as `{HELM_CA_FILE}` and "
+                f"`{HELM_AWS_CA_FILE}`, before you install. The chart builds "
+                f"its CA ConfigMap from those files and installs an empty one "
+                f"without them, which fails every TLS connection.")
         cmd = ""
     else:
         lead = (f"**This bundle names a certificate it does not carry.** The "
@@ -152,14 +146,15 @@ def ca_slot_block(o):
     return "\n> " + "\n> ".join(body.splitlines()) + cmd + "\n\n"
 
 
-def verify_block(o):
-    """The README's check-it-worked section."""
+def verify_block(o, deployment="crane", selector="role=role-crane"):
+    """The README's check-it-worked section, for crane's Deployment and the
+    label selector of its pod."""
     kc = cli(o)
     return f"""## Check it worked
 
 ```
-{kc} -n {o['namespace']} rollout status deploy/crane
-{kc} -n {o['namespace']} logs -l role=role-crane -f
+{kc} -n {o['namespace']} rollout status deploy/{deployment}
+{kc} -n {o['namespace']} logs -l {selector} -f
 ```
 
 The agent should show **online** in BlazeMeter under Settings -> Private
@@ -210,19 +205,23 @@ def sizing_bullet(facts, o):
 
 def requests_bullet(facts, o):
     """The engine requests this bundle sets, and whether the location's own
-    overrides replace them. Measured on engines only, and said so for a
-    location without one."""
+    overrides can change them."""
     m = sizing_vocab(facts, o)
     cpu, mib = engine_request(o)
-    have_cpu, have_mem = facts.get("override_cpu"), facts.get("override_memory")
     if m is not None and not m["engine"]:
         return (f"- Pods crane creates request {cpu} CPU / {mib}Mi (equal to the limits);\n"
                 f"  measured on engines, not yet on a {m['pod']}.")
     line = (f"- Engines request what they are limited to: {cpu} CPU / {mib}Mi\n"
             f"  (`KUBERNETES_RESOURCES_DEFAULT_CPU` / `_MEM`), so nodes are not overpacked.")
-    if have_cpu or have_mem:
-        line += (f"\n  This location's `overrideCPU` / `overrideMemory` ({have_cpu or 'unset'} /\n"
-                 f"  {have_mem or 'unset'}) replace them; clear them in BlazeMeter to use these.")
+    if o.get("output_format") == "manifests":
+        return line + ("\n  `KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS` stops the location's"
+                       " `overrideCPU` / `overrideMemory` from changing them.")
+    low = location_override_below_floor(facts)
+    if low:
+        named = ", ".join(f"`{k}` = {v}" for k, v in low)
+        line += (f"\n  **This location sets {named}.** Crane uses it as the engine request,\n"
+                 f"  which is below BlazeMeter's 2 CPU / 8192 MB minimum. Clear it, or\n"
+                 f"  raise it, in the location's settings in BlazeMeter.")
     return line
 
 

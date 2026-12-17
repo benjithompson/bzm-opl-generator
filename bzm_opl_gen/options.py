@@ -114,10 +114,10 @@ OPTIONS = [
     Option(
         "output_format", "string", "Platform and output",
         choices=["manifests", "helm", "docker"],
-        summary="Flat YAML for kubectl, the Helm chart plus a values overlay, or a docker bundle.",
-        doc="`manifests` = flat YAML to `kubectl apply`; `helm` = the chart plus "
-            "a values overlay that renders the same objects -- see "
-            "[Helm](helm.md). `docker` is a different platform: one agent as one "
+        summary="Flat YAML for kubectl, BlazeMeter's helm-crane chart plus a values file, or a docker bundle.",
+        doc="`manifests` = flat YAML to `kubectl apply`; `helm` = BlazeMeter's "
+            "helm-crane chart, unchanged, plus a values file for this location "
+            "-- see [Helm](helm.md). `docker` is a different platform: one agent as one "
             "container on a host with a docker daemon, as a `docker run` script "
             "in BlazeMeter's documented shape and an equivalent `compose.yaml` "
             "(use one or the other) -- see [Docker](docker.md). Most options "
@@ -199,7 +199,7 @@ OPTIONS = [
             "BlazeMeter's own manifest**: with it on, crane takes field ownership "
             "of its Deployment, so the next `helm upgrade` fails on a conflict "
             "and changing anything means uninstall + install "
-            "([Helm](helm.md#managing-the-release-with-helm)). With it off, "
+            "([Helm](helm.md)). With it off, "
             "keeping the agent current is your job -- re-generate and re-apply. "
             "(BlazeMeter's `AUTO_UPDATE` is the Docker-side switch and does "
             "nothing on a Kubernetes agent, so it is not emitted.)"),
@@ -367,8 +367,8 @@ OPTIONS = [
         summary="The certificate is a file you supply; name it with ca_cert_file.",
         doc="The certificate is a **file**, named by `ca_cert_file`, and the "
             "bundle carries no PEM -- the convention BlazeMeter's own agent "
-            "documentation and helm chart follow. The chart reads the file from "
-            "the chart directory at install (`caBundle.file`), a manifests "
+            "documentation and helm chart follow. A helm bundle's README asks "
+            "for the file in the chart directory, a manifests "
             "bundle's README leads with the `kubectl create configmap "
             "--from-file=<key>=<file>` line, and a docker bundle mounts the "
             "file beside its run script. Refused together with `ca_bundle`."),
@@ -377,8 +377,9 @@ OPTIONS = [
         default_note="unset -> <CA_CERT_FILE>",
         summary="The certificate's file name, used everywhere the file appears.",
         doc="The certificate's file name, and the only field the file mode asks "
-            "for. It names the key inside the ConfigMap, the mounted file, the "
-            "chart-directory file helm reads, and the `--from-file=` key. One "
+            "for. It names the key inside the ConfigMap, the mounted file and "
+            "the `--from-file=` key. (The helm format uses its own two names; "
+            "see [Helm](helm.md).) One "
             "certificate serves both of BlazeMeter's `request_ca_bundle` and "
             "`aws_ca_bundle`. Left blank it becomes `<CA_CERT_FILE>`, to be "
             "filled in once the file is known. With `ca_bundle` instead it "
@@ -439,8 +440,9 @@ OPTIONS = [
             "engines take no selector even though crane has one. **A dedicated "
             "pool does not by itself give engines their configured size**: "
             "the scheduler and autoscaler work on requests, which the bundle "
-            "sets equal to the limits unless the location's overrideCPU/"
-            "overrideMemory replace them, and a pool without a `maxPods` "
+            "sets equal to the limits (under the helm chart the location's "
+            "overrideCPU/overrideMemory replace them), and a pool without a "
+            "`maxPods` "
             "ceiling can still pack engines onto one node. The generated "
             "`nodepools.md` carries the per-provider recipe."),
     Option(
@@ -470,27 +472,26 @@ OPTIONS = [
     # ---- Sizing --------------------------------------------------------
     Option(
         "engine_cpu_limit", "string", "Engine and agent sizing",
-        default_note="BlazeMeter documents 2",
-        summary="Engine CPU limit and request (KUBERNETES_RESOURCES_LIMITS_CPU / _DEFAULT_CPU).",
-        doc="`KUBERNETES_RESOURCES_LIMITS_CPU` -- the CPU limit crane stamps on "
-            "every pod it spawns -- and `KUBERNETES_RESOURCES_DEFAULT_CPU`, its "
-            "request, set to the same value. Unset, it derives from the "
-            "location's `overrideCPU`, else 2; always written, so engines never "
-            "run without a limit or on crane's small default request. A "
-            "location's `overrideCPU`, if set, replaces the request. Worth "
-            "lowering on an emulated arm64 runtime, where a 2-CPU engine stays "
-            "Pending."),
+        default_note="2, the minimum",
+        summary="Engine CPU, as both request and limit. At least 2.",
+        doc="The CPU each engine pod requests and is limited to "
+            "(`KUBERNETES_RESOURCES_DEFAULT_CPU` and "
+            "`KUBERNETES_RESOURCES_LIMITS_CPU`). BlazeMeter needs 2 cores per "
+            "engine, so a smaller value is refused. Unset, it is 2, or the "
+            "location's `overrideCPU` where that is larger. Manifests also set "
+            "`KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS`, so a smaller "
+            "`overrideCPU` on the location cannot lower the request."),
     Option(
         "engine_mem_limit", "string", "Engine and agent sizing",
-        default_note="BlazeMeter documents 8Gi",
-        summary="Engine memory limit and request (KUBERNETES_RESOURCES_LIMITS_MEMORY / _DEFAULT_MEM).",
-        doc="`KUBERNETES_RESOURCES_LIMITS_MEMORY` -- the memory limit crane stamps "
-            "on every pod it spawns -- and `KUBERNETES_RESOURCES_DEFAULT_MEM`, "
-            "its request, the same amount in MiB. Unset, it derives from the "
-            "location's `overrideMemory` (MB, read as Mi), else 8Gi. A "
-            "location's `overrideMemory`, if set, replaces the request. "
-            "`livetest --run-test` prints what an engine actually used as "
-            "`ENGINE SIZING:`, which is the number to size from."),
+        default_note="8Gi, the minimum",
+        summary="Engine memory, as both request and limit. At least 8Gi.",
+        doc="The memory each engine pod requests and is limited to "
+            "(`KUBERNETES_RESOURCES_DEFAULT_MEM` in MiB and "
+            "`KUBERNETES_RESOURCES_LIMITS_MEMORY`). BlazeMeter needs 8GB per "
+            "engine, so a smaller value is refused. Unset, it is 8Gi, or the "
+            "location's `overrideMemory` (MB) where that is larger. "
+            "`livetest --run-test` prints what an engine used as "
+            "`ENGINE SIZING:`."),
     Option(
         "engine_ephemeral_request_mb", "integer", "Engine and agent sizing",
         summary="KUBERNETES_REQUESTS_EPHEMERAL_STORAGE in MB, per engine pod.",
@@ -512,9 +513,9 @@ OPTIONS = [
         "extra_env", "object", "Agent environment",
         summary="Extra agent environment variables, as NAME: value. Refuses any name the bundle already writes.",
         doc="Agent environment variables with no option of their own -- "
-            "`{\"PREFERRED_INTERFACE\": \"eth1\"}`. Carried by all three "
-            "formats: ConfigMap entries for `manifests`, `extraEnv` in the "
-            "values overlay for `helm`, `--env` flags for `docker`. They reach "
+            "`{\"PREFERRED_INTERFACE\": \"eth1\"}`. Carried as ConfigMap entries "
+            "for `manifests` and `--env` flags for `docker`; the helm-crane "
+            "chart has no field for them. They reach "
             "the **agent** only: crane builds the engines' environment from the "
             "`KUBERNETES_*` variables rather than passing its own down. Every "
             "name the generator writes itself is **refused**, naming the option "

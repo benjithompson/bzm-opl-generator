@@ -8,13 +8,20 @@ import os
 # The templates and the helm chart ship inside the package.
 TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates")
 
-# The chart is copied verbatim into CHART_DIR, and the account's values go
-# beside it as an overlay passed with -f, so `helm show values` stays the
-# documentation and re-generating never touches the chart.
-HELM_DIR = os.path.join(TEMPLATE_DIR, "helm")
-CHART_DIR = "helm"
+# BlazeMeter's helm-crane chart is copied unchanged into CHART_DIR, and the
+# account's values go beside it, passed with -f.
+HELM_DIR = os.path.join(TEMPLATE_DIR, "helm-crane")
+CHART_DIR = "helm-crane"
 HELM_CHART_FILE = f"{CHART_DIR}/Chart.yaml"
-HELM_VALUES_FILE = "bzm-opl-values.yaml"
+HELM_VALUES_FILE = "crane-values.yaml"
+# The release name the README installs with. The chart names the Deployment
+# after it, and its CA ConfigMap `<release>-configmap`.
+HELM_RELEASE = "crane"
+# The chart's CA files. Its .helmignore drops *.crt, *.key and *.pem, so a
+# file with those extensions reaches the ConfigMap empty (measured, helm-crane
+# 1.9.0). The two names differ because both land in one ConfigMap.
+HELM_CA_FILE = "ca-bundle.cer"
+HELM_AWS_CA_FILE = "aws-ca-bundle.cer"
 
 # The flat manifests.
 SERVICEACCOUNT_FILE = "bzm_serviceaccount.yaml"
@@ -67,8 +74,7 @@ DOCKER_SV_KEY_FILE = "sv-tls.key"
 # Objects in the bundle.
 CONFIGMAP_NAME = "blazemeter-configmap"
 
-# The Secret holding the AUTH_TOKEN, as templates/secret.yaml and the chart's
-# `bzm-opl.secretName` name it.
+# The Secret holding the AUTH_TOKEN, in both cluster formats.
 SECRET_NAME = "blazemeter-secret"
 CA_CONFIGMAP = "blazemeter-cacerts"
 

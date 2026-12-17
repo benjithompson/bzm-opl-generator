@@ -4,7 +4,8 @@
 import { useEffect, useState } from "react";
 
 import {
-  Api, BuildState, Functionality, PlaceholderSource, SlotMinimum, SvConstants,
+  Api, BuildState, EngineMinimum, Functionality, PlaceholderSource, SlotMinimum,
+  SvConstants,
 } from "./api";
 import { IgnoredByFormat } from "./formats";
 
@@ -16,6 +17,9 @@ interface ServedTables {
   reservedEnv: Record<string, string | null>;
   /** Slot minimums per funcId. Empty until read, refusing nothing. */
   slotMinimums: Record<string, SlotMinimum>;
+  /** The smallest engine a bundle accepts. Null until read: nothing is
+   *  refused and no engine size is stated before it lands. */
+  engineMinimum: EngineMinimum | null;
   /** Where each marked field's value comes from. Null, not `{}`, until read,
    *  because it is displayed rather than consulted. */
   placeholderSources: Record<string, PlaceholderSource> | null;
@@ -31,6 +35,7 @@ export function useServedTables(api: Api): ServedTables {
   const [ignored, setIgnored] = useState<IgnoredByFormat>({});
   const [reservedEnv, setReservedEnv] = useState<Record<string, string | null>>({});
   const [slotMinimums, setSlotMinimums] = useState<Record<string, SlotMinimum>>({});
+  const [engineMinimum, setEngineMinimum] = useState<EngineMinimum | null>(null);
   const [placeholderSources, setPlaceholderSources] =
     useState<Record<string, PlaceholderSource> | null>(null);
   const [functionalities, setFunctionalities] = useState<Functionality[]>([]);
@@ -43,9 +48,10 @@ export function useServedTables(api: Api): ServedTables {
     api.reservedEnv().then(setReservedEnv).catch(() => {});
     api.placeholders().then(setPlaceholderSources).catch(() => {});
     api.slotMinimums().then(setSlotMinimums).catch(() => {});
+    api.engineMinimum().then(setEngineMinimum).catch(() => {});
     api.functionalities().then(setFunctionalities).catch(() => {});
   }, [api]);
 
-  return { svConst, ignored, reservedEnv, slotMinimums, placeholderSources,
-           functionalities, build };
+  return { svConst, ignored, reservedEnv, slotMinimums, engineMinimum,
+           placeholderSources, functionalities, build };
 }

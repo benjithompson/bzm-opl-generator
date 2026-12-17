@@ -1,17 +1,17 @@
-"""Pre-flight: can this cluster actually run the location's concurrency?
+"""Pre-flight: can this cluster run the location's concurrency?
 
 A bundle that applies cleanly says nothing about whether an engine can be
-*scheduled*: slots=5 at 2 CPU / 8Gi needs 10 CPU and 40Gi schedulable, plus
+scheduled: slots=5 at 2 CPU / 8Gi needs 10 CPU and 40Gi schedulable, plus
 quota, a LimitRange that does not fight the sizing, and admission that accepts
-the engine pods crane spawns. Missing any of it, a test sits in "initializing"
-with no error anywhere.
+the engine pods crane spawns. Without any of these, a test sits in
+"initializing" with no error anywhere.
 
-Every check is a pure function over already-fetched data, so the doctor is
-testable offline; gather_cluster() and probe_egress() are the impure layer. The
-data may equally come from an evidence file (cluster_from_evidence, the twin of
+Every check is a pure function over already-fetched data, so it is testable
+offline; gather_cluster() and probe_egress() are the impure layer. The data
+can also come from an evidence file (cluster_from_evidence, the twin of
 facts.manual()), in the same shape. evaluate() returns verdicts, run() prints.
 
-FAIL = a test would not start. WARN = the numbers are wrong or it will bite
+FAIL = a test would not start. WARN = the numbers are wrong or a run fails
 later, but a test still starts.
 
 A cluster section is None when nobody could read it and []/{} when it was read
@@ -32,12 +32,12 @@ from .footprint import (API_BASE, CRANE_CPU_LIMIT, CRANE_CPU_REQUEST,
                         CRANE_MEM_LIMIT, CRANE_MEM_REQUEST, DEFAULT_THREADS_PER_ENGINE,
                         ENGINE_DEFAULT_CPU, ENGINE_DEFAULT_MEM,
                         ENGINE_DISK_GB, ENGINE_TMP_GB, ENGINE_UPLOAD_HOSTS,
-                        TYPICAL_SYSTEM_PODS, engine_requests)
-from .bundle_options import (DEFAULT_OPTIONS, crane_scheduling,
-                             engine_request_quantities, engines_per_node,
+                        TYPICAL_SYSTEM_PODS)
+from .bundle_options import (DEFAULT_OPTIONS, crane_engine_requests,
+                             crane_scheduling, engines_per_node,
                              engine_scheduling, engine_size,
-                             resolve_engine_limits, separate_pools,
-                             service_account)
+                             location_sets_requests, resolve_engine_limits,
+                             separate_pools, service_account)
 from .bundle_names import NODEPOOLS_FILE
 from .markers import is_placeholder
 from .service_virt import SV_INGRESS_BACKENDS, SV_INGRESS_NONE
@@ -72,10 +72,9 @@ def summary_line(checks):
 class MissingSection(LookupError):
     """A check was handed cluster data with no key at all for a section it reads.
 
-    Both producers always carry every key (None for unread), so a missing key is
-    a caller -- usually a fixture -- that has not said which it means. Raised
-    rather than read as unread, which would be indistinguishable from an honest
-    WARN."""
+    Both producers always carry every key (None for unread), so a missing key
+    is a caller, usually a fixture, that has not said which it means. Raised
+    rather than read as unread, which would look like a real WARN."""
 
 
 # What a check declares about a cluster section it reads. `name`/`unread` are
@@ -481,7 +480,7 @@ CONTAINER_HEAP_RATIO = 2.0
 #
 # 50 and 300 threads share the floor (2560 < floor <= 3072), so the need is
 # mostly fixed JVM/Taurus/JMeter cost, and above the knee more memory buys
-# nothing. A reading of what an engine *used* is never a floor for what it needs.
+# nothing. What an engine used is never a floor for what it needs.
 MIN_HEAP_MB = 256
 MIN_CONTAINER_MB = 3072
 
@@ -609,19 +608,19 @@ def _pod_ceiling(node):
        "engines would share one")
 def check_engine_packing(facts, opts, cluster):
     """How many engines the scheduler would put on one node, versus how many
-    can actually run there.
+    can run there.
 
     Scheduler and autoscaler place by requests: the bundle's
-    KUBERNETES_RESOURCES_DEFAULT_* (equal to the limits), unless the location's
-    overrideCPU/overrideMemory replace them. WARN, never FAIL: engines start,
+    KUBERNETES_RESOURCES_DEFAULT_* (equal to the limits), unless the format
+    lets the location's overrideCPU/overrideMemory replace them. WARN, never FAIL: engines start,
     but throttle against each other and report the load generator's latency."""
     nodes = eligible_nodes(cluster["nodes"], opts)
     if not nodes:
         return []
     cpu, mem = engine_size(opts)
-    req_cpu_s, req_mem_s = engine_requests(facts, engine_request_quantities(opts))
+    req_cpu_s, req_mem_s = crane_engine_requests(facts, opts)
     req_cpu, req_mem = parse_cpu(req_cpu_s), parse_memory(req_mem_s)
-    overridden = bool(facts.get("override_cpu") or facts.get("override_memory"))
+    overridden = location_sets_requests(facts, opts)
 
     worst = None
     for n in nodes:
@@ -733,7 +732,7 @@ def check_limitrange(facts, opts, cluster):
                       "may ask for")]
 
     # (field, parse, the engine's limit, how to show it, the request crane sets)
-    req_cpu, req_mem = engine_requests(facts, engine_request_quantities(opts))
+    req_cpu, req_mem = crane_engine_requests(facts, opts)
     dims = (("cpu", parse_cpu, cpu, format_cpu, parse_cpu(req_cpu)),
             ("memory", parse_memory, mem, format_memory, parse_memory(req_mem)))
     checks = []
@@ -859,7 +858,7 @@ SCC_UID_RANGE = "openshift.io/sa.scc.uid-range"
        "not what is missing here. The cluster evidence verdict carries the "
        "collector's own reason; re-collect with access to it to settle this")
 def check_admission(facts, opts, cluster):
-    """Will the namespace's admission posture accept the *engine* pods?
+    """Will the namespace's admission posture accept the engine pods?
 
     Crane's own pod satisfies restricted PSA. The engines' security context
     comes from KUBERNETES_SECURITY_CONTEXT_CAP_JSON / INHERIT_RUNNING_USER_AND_GROUP

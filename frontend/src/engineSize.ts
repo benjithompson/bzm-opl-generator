@@ -1,7 +1,8 @@
-// The engine size the configure step states. The location's
-// overrideCPU/overrideMemory are the engine requests, and generate derives the
-// limits from them unless an option names one, so the step edits nothing and
-// says where the figure came from. Plain prose: it renders as text.
+// The engine size the configure step states, and the floor the sizing card
+// holds custom sizes to. A location's overrideCPU/overrideMemory size the
+// bundle only above BlazeMeter's minimum, each half on its own, as
+// bundle_options.resolve_engine_limits does. Plain prose: it renders as text.
+import { EngineMinimum } from "./api";
 import { STANDARD_SIZE } from "./optionGroups";
 
 /** "2" -> 2, "500m" -> 0.5. null for anything unparseable, never zero. */
@@ -21,6 +22,36 @@ export function memMb(q: string): number | null {
   return m[2] === "Gi" ? n * 1024 : n;
 }
 
+const MEM_SUFFIX_BYTES: Record<string, number> = {
+  "": 1, Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50,
+  Ei: 2 ** 60, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
+};
+
+/** Any memory quantity the generator parses, in bytes, as
+ *  quantity.parse_memory reads it: a bare number is bytes. null if it does not
+ *  parse. */
+export function memBytes(q: string): number | null {
+  const m = /^(\d+(?:\.\d+)?)([A-Za-z]*)$/.exec(q.trim());
+  if (!m || !(m[2] in MEM_SUFFIX_BYTES)) return null;
+  return Number(m[1]) * MEM_SUFFIX_BYTES[m[2]];
+}
+
+/** Why a typed engine limit is refused, or null. Only a value that parses and
+ *  is below the floor is refused here; one that does not parse is left to the
+ *  generator, which names the field. */
+export function belowFloor(
+  which: "cpu" | "mem", value: string, floor: EngineMinimum,
+): string | null {
+  if (!value.trim()) return null;
+  const small = which === "cpu"
+    ? (cpuCores(value) ?? Infinity) < (cpuCores(floor.cpu) ?? 0)
+    : (memBytes(value) ?? Infinity) < (memBytes(floor.mem) ?? 0);
+  if (!small) return null;
+  const min = which === "cpu" ? `${floor.cpu} CPU` : floor.mem;
+  return `${value.trim()} is below BlazeMeter's minimum of ${min} per engine. `
+    + `Enter ${min} or more, or pick a size from the list.`;
+}
+
 /** overrideCPU (whole cores, per the API) as the quantity the bundle emits. */
 function cpuQuantity(cores: number): string {
   return Number.isInteger(cores) ? String(cores)
@@ -34,20 +65,39 @@ function memQuantity(mb: number): string {
 
 /** What the configure step states about the engine size. `kind` is where the
  *  figure came from: the location's requests, the default (a location that
- *  sets none), noLocation (nothing to read, as in manual entry), or bundle
- *  options, which outrank the location ("override" when they disagree). */
-interface SizeStatement {
-  kind: "location" | "default" | "noLocation" | "bundle" | "override";
+ *  sizes nothing), noLocation (nothing to read, as in manual entry), bundle
+ *  options ("override" where they replace the location's size), an option
+ *  below the floor, or docker, which carries no engine limits. */
+export interface SizeStatement {
+  kind: "location" | "default" | "noLocation" | "bundle" | "override"
+    | "belowFloor" | "docker";
   /** The size the bundle will carry, as the quantities it emits. */
   cpu: string;
   mem: string;
+  /** Empty only for docker with nothing to say. */
   text: string;
 }
 
-// The smallest overrideMemory (MB) taken as an engine size, as
-// footprint.ENGINE_MIN_DERIVED_MEM_MB: the field's unit is unreliable, and a
-// 4Mi limit is an engine killed at startup. Below it, it is ignored and said so.
-const MIN_DERIVED_MEM_MB = 1024;
+/** What crane does with a location override below the floor, per format. */
+function lowOverrideText(
+  low: string[], format: string, floorSize: string,
+): string {
+  if (!low.length) return "";
+  const named = low.join(" and ");
+  const lead = `This location sets an engine ${named}, below BlazeMeter's `
+    + `minimum of ${floorSize} per engine, so the bundle does not use it.`;
+  if (format === "helm") {
+    return `${lead} The helm-crane chart cannot set the allocation mode, so `
+      + "crane makes it the engine request, and engines are placed on nodes "
+      + "with less room than they need. Raise or clear it in Location settings.";
+  }
+  if (format === "docker") {
+    return `${lead} A docker agent starts engines with the location's value. `
+      + "Raise or clear it in Location settings.";
+  }
+  return `${lead} The bundle sets the allocation mode to LIMITS, so crane `
+    + "ignores it and engines request the bundle's size.";
+}
 
 export function sizeStatement(
   cpuOpt: string | null | undefined,
@@ -55,58 +105,83 @@ export function sizeStatement(
   /** The selected location, or null where there is none to read. */
   location: { overrideCPU?: number | null; overrideMemory?: number | null }
     | null,
+  /** The output format: manifests, helm or docker. */
+  format: string,
+  floor: EngineMinimum,
 ): SizeStatement {
   const optCpu = typeof cpuOpt === "string" && cpuOpt.trim() ? cpuOpt : null;
   const optMem = typeof memOpt === "string" && memOpt.trim() ? memOpt : null;
-  const locCpu = location?.overrideCPU ?? null;
-  const rawLocMem = location?.overrideMemory ?? null;
-  const locMem = rawLocMem !== null && rawLocMem >= MIN_DERIVED_MEM_MB
-    ? rawLocMem : null;
-  const disregard = rawLocMem !== null && rawLocMem < MIN_DERIVED_MEM_MB
-    ? ` The location's engine memory request of ${rawLocMem} MB is below `
-      + "what an engine can start in and was not used for the size; check "
-      + "its unit in Location settings."
-    : "";
-  const locSet = locCpu !== null || locMem !== null;
-  // Each half falls to the default, as bundle_options.resolve_engine_limits does.
+  const floorCpu = cpuCores(floor.cpu) ?? 0;
+  const floorMb = memMb(floor.mem) ?? 0;
+  const floorSize = `${floor.cpu} CPU / ${floor.mem}`;
+  // Zero reads as unset, as it does in the generator.
+  const rawCpu = location?.overrideCPU || null;
+  const rawMem = location?.overrideMemory || null;
+  const locCpu = rawCpu !== null && rawCpu > floorCpu ? rawCpu : null;
+  const locMem = rawMem !== null && rawMem > floorMb ? rawMem : null;
+  const low = [
+    ...(rawCpu !== null && rawCpu < floorCpu
+      ? [`CPU request of ${rawCpu}`] : []),
+    ...(rawMem !== null && rawMem < floorMb
+      ? [`memory request of ${rawMem} MB`] : []),
+  ];
+  const lowText = lowOverrideText(low, format, floorSize);
+  const withLow = (text: string) => (lowText ? `${text} ${lowText}` : text);
+
+  if (format === "docker") {
+    return { kind: "docker", cpu: STANDARD_SIZE.cpu, mem: STANDARD_SIZE.mem,
+             text: lowText };
+  }
+
   const fromLoc = {
     cpu: locCpu === null ? STANDARD_SIZE.cpu : cpuQuantity(locCpu),
     mem: locMem === null ? STANDARD_SIZE.mem : memQuantity(locMem),
   };
+  const locSized = locCpu !== null || locMem !== null;
   const cpu = optCpu ?? fromLoc.cpu;
   const mem = optMem ?? fromLoc.mem;
   const size = `${cpu} CPU / ${mem}`;
 
   if (optCpu || optMem) {
-    const base = `Engines run at ${size} per engine, set in this bundle's `
-      + "options (an imported profile, or the sizing on the first "
-      + "step).";
-    if (!location) return { kind: "bundle", cpu, mem, text: base };
-    if (!locSet) {
+    const optLow = (optCpu && belowFloor("cpu", optCpu, floor))
+      || (optMem && belowFloor("mem", optMem, floor));
+    if (optLow) {
       return {
-        kind: "bundle", cpu, mem,
-        text: base + " Engines request the same, so each is placed on a node "
-          + "with room for it.",
+        kind: "belowFloor", cpu, mem,
+        text: `This bundle's engine size of ${size} is below BlazeMeter's `
+          + `minimum of ${floorSize} per engine, so the bundle is refused. `
+          + "Raise it on the sizing card in step 1, or clear it to use the "
+          + "default.",
       };
     }
+    const base = `Engines run at ${size} per engine, set in this bundle's `
+      + "options (an imported profile, or the sizing on the first step).";
+    if (!location) return { kind: "bundle", cpu, mem, text: base };
     const same = cpuCores(cpu) !== null && memMb(mem) !== null
       && cpuCores(cpu) === cpuCores(fromLoc.cpu)
       && memMb(mem) === memMb(fromLoc.mem);
-    if (same) {
+    if (!locSized || same) {
       return {
         kind: "bundle", cpu, mem,
-        text: `Engines run at ${size} per engine, set in this bundle's `
-          + "options and matching the location's engine requests.",
+        text: withLow(locSized
+          ? `Engines run at ${size} per engine, set in this bundle's `
+            + "options and matching the location's engine requests."
+          : `${base} Engines request the same, so each is placed on a node `
+            + "with room for it."),
       };
     }
+    const locSize = `${fromLoc.cpu} CPU / ${fromLoc.mem}`;
     return {
       kind: "override", cpu, mem,
-      text: `This bundle overrides the location's engine size: ${size} in `
-        + `the bundle against ${fromLoc.cpu} CPU / ${fromLoc.mem} from the `
-        + "location's requests. The scheduler places engines on the "
-        + "location's requests, so they will not match what engines run at. "
-        + "Re-size, or change the location in Location "
-        + "settings, to bring them together.",
+      text: withLow(format === "helm"
+        ? `This bundle's engine size of ${size} differs from the location's `
+          + `engine requests of ${locSize}. Crane takes the requests from the `
+          + "location, so the scheduler places engines on those while they "
+          + "run at the bundle's size. Change the size, or change the "
+          + "location in Location settings, to bring them together."
+        : `This bundle's engine size of ${size} replaces the location's `
+          + `engine requests of ${locSize}. The bundle sets the allocation `
+          + "mode to LIMITS, so engines request and run at the bundle's size."),
     };
   }
 
@@ -114,26 +189,24 @@ export function sizeStatement(
     return {
       kind: "noLocation", cpu, mem,
       text: `Engines run at ${size} per engine, the documented default. A `
-        + "location that sets engine CPU and memory requests sizes its "
-        + "bundles to match; nothing here can read one, so set them in "
-        + "BlazeMeter.",
+        + "location whose engine requests are above that sizes its bundles "
+        + "to match; nothing here can read one, so check them in BlazeMeter.",
     };
   }
-  if (locSet) {
+  if (locSized) {
     return {
       kind: "location", cpu, mem,
-      text: `Engines run at ${size} per engine, from this location's engine `
-        + "requests. The bundle carries the same figure as limits, so "
+      text: withLow(`Engines run at ${size} per engine, from this location's `
+        + "engine requests. The bundle carries the same figure as limits, so "
         + "requests and limits match. Change it in Location settings on the "
-        + `agent step; the bundle follows the location.${disregard}`,
+        + "agent step; the bundle follows the location."),
     };
   }
   return {
     kind: "default", cpu, mem,
-    text: `Engines run at ${size} per engine, the documented default. `
-      + (disregard
-        ? disregard.trim()
-        : "Engines request the same, so each is placed on a node with room "
-          + "for it."),
+    text: lowText
+      ? `Engines run at ${size} per engine, the documented default. ${lowText}`
+      : `Engines run at ${size} per engine, the documented default. Engines `
+        + "request the same, so each is placed on a node with room for it.",
   };
 }

@@ -708,6 +708,229 @@ def test_an_engine_from_the_public_registry_fails_under_a_private_one(cluster):
     assert got["status"] == FAIL and "not from the private registry" in got["detail"]
 
 
+# -- agents with inline env: helm-crane and BlazeMeter's kubectl manifest -------------
+
+HELM_CRANE = "crane-7c9d8f6b5-abcde"
+HELM_LABELS = {"harbor_id": HARBOR, "ship_id": SHIP, "role": "crane-role",
+               "crane": "ready"}
+
+
+def _env(values=None, refs=None):
+    env = [{"name": k, "valueFrom": {"secretKeyRef": {"name": s, "key": key}}}
+           for k, (s, key) in (refs or {}).items()]
+    return env + [{"name": k, "value": v} for k, v in (values or {}).items()]
+
+
+def engine_env(**over):
+    data = {k: v for k, v in cm_data(**over).items()
+            if k not in ("HARBOR_ID", "SHIP_ID")}
+    return {k: v for k, v in data.items() if v is not None}
+
+
+SECRET_REFS = {k: ("blazemeter-secret", k) for k in ("AUTH_TOKEN", "HARBOR_ID",
+                                                    "SHIP_ID")}
+
+
+def helm_deployment(refs=None, ca=False, **over):
+    """What BlazeMeter's helm-crane chart renders from this bundle's values:
+    every variable inline, the ids and token from a Secret, no ConfigMap."""
+    values = engine_env(**over)
+    container = {"name": "crane-container", "image": CRANE_IMAGE,
+                 "env": _env(values, SECRET_REFS if refs is None else refs)}
+    spec = {"containers": [container]}
+    if ca:
+        container["env"] += _env({
+            "REQUESTS_CA_BUNDLE": "/var/cm/ca-bundle.cer",
+            "AWS_CA_BUNDLE": "/var/cm/aws-ca-bundle.cer",
+            "KUBERNETES_CA_BUNDLE_MOUNT": "REQUESTS_CA_BUNDLE=crane-configmap="
+                                          "ca-bundle.cer:AWS_CA_BUNDLE=crane-"
+                                          "configmap=aws-ca-bundle.cer"})
+        container["volumeMounts"] = [{"name": "volume-cm", "mountPath": "/var/cm",
+                                      "readOnly": True}]
+        spec["volumes"] = [{"name": "volume-cm",
+                            "configMap": {"name": "crane-configmap"}}]
+    return {"metadata": {"name": "crane", "labels": {
+                "role": "crane-role", "harbor_id": HARBOR, "ship_id": SHIP}},
+            "spec": {"replicas": 1, "selector": {"matchLabels": {
+                         "role": "crane-role", "crane": "ready"}},
+                     "template": {"metadata": {"labels": HELM_LABELS}, "spec": spec}},
+            "status": {"readyReplicas": 1}}
+
+
+def helm_pod():
+    return {"metadata": {"name": HELM_CRANE, "labels": HELM_LABELS},
+            "spec": {"containers": [{"name": "crane-container",
+                                     "image": CRANE_IMAGE}]},
+            "status": {"phase": "Running", "containerStatuses": [{
+                "name": "crane-container", "image": CRANE_IMAGE, "ready": True,
+                "restartCount": 0, "state": {"running": {}}, "lastState": {}}]}}
+
+
+def helm_cluster(**over):
+    """No ConfigMap answer: a read of one is an unexpected call."""
+    answers = {"get deployments": items(helm_deployment()),
+               "get pods": items(helm_pod()),
+               "get secret blazemeter-secret": (0, "AUTH_TOKEN\nHARBOR_ID\nSHIP_ID\n")}
+    answers.update(over)
+    return answers
+
+
+def doc_deployment(token="tok-plain", **over):
+    """BlazeMeter's documented kubectl manifest: container bzm-crane-<ship>,
+    the token and ids as literal env values, no ConfigMap and no Secret."""
+    values = {"AUTH_TOKEN": token, "HARBOR_ID": HARBOR, "SHIP_ID": SHIP,
+              **engine_env(**over)}
+    labels = {"app": "bzm-crane"}
+    return {"metadata": {"name": "bzm-crane", "labels": {}},
+            "spec": {"replicas": 1, "selector": {"matchLabels": labels},
+                     "template": {"metadata": {"labels": labels}, "spec": {
+                         "containers": [{"name": f"bzm-crane-{SHIP}",
+                                         "image": CRANE_IMAGE, "env": _env(values)}]}}},
+            "status": {"readyReplicas": 1}}
+
+
+def doc_pod():
+    pod = crane_pod()
+    pod["metadata"] = {"name": "bzm-crane-6d5b8c7f9-zz9qq",
+                       "labels": {"app": "bzm-crane"}}
+    return pod
+
+
+def test_a_helm_crane_agent_passes_every_check_without_a_configmap(cluster):
+    fake = cluster(helm_cluster())
+    doc = run()
+    assert set(status(doc).values()) == {PASS}, status(doc)
+    assert (doc["harbor_id"], doc["ship_id"]) == (HARBOR, SHIP)
+    c = checks(doc)
+    assert "crane sets 10 variables inline and names no ConfigMap" in c["configmap"]["detail"]
+    assert "key AUTH_TOKEN of the Secret blazemeter-secret" in c["credential"]["detail"]
+    assert "read from the Deployment's labels" in c["agent-ids"]["detail"]
+    assert "crane reads them from the Secret blazemeter-secret" in c["agent-ids"]["detail"]
+    assert not any(c[3:5] == ["get", "configmap"] for c in fake.cmds)
+
+
+@pytest.mark.parametrize("answer,want,words", [
+    ((0, "AUTH_TOKEN\nHARBOR_ID\n"), FAIL, "holds no key SHIP_ID"),
+    (absent("secrets"), FAIL, "not in the namespace"),
+    (refused("secrets"), smoke.UNREAD, "could not be read"),
+])
+def test_a_helm_crane_agent_s_secret_references(cluster, answer, want, words):
+    cluster(helm_cluster(**{"get secret blazemeter-secret": answer}))
+    got = checks(run())["credential"]
+    assert got["status"] == want and words in got["detail"], got
+
+
+def test_the_chart_s_own_secret_names_are_followed(cluster):
+    refs = {"AUTH_TOKEN": ("crane-tokens", "auth_token"),
+            "HARBOR_ID": ("crane-tokens", "harbor_id"),
+            "SHIP_ID": ("crane-tokens", "ship_id")}
+    cluster(helm_cluster(**{
+        "get deployments": items(helm_deployment(refs=refs)),
+        "get secret crane-tokens": (0, "auth_token\nharbor_id\nship_id\n")}))
+    got = checks(run())["credential"]
+    assert got["status"] == PASS and "key auth_token of the Secret crane-tokens" in \
+        got["detail"]
+
+
+def test_a_helm_crane_ca_bundle_is_read_from_the_release_configmap(cluster):
+    fake = cluster(helm_cluster(**{
+        "get deployments": items(helm_deployment(ca=True)),
+        "get configmap crane-configmap": obj({"data": {"ca-bundle.cer": PEM,
+                                                       "aws-ca-bundle.cer": PEM}}),
+        "exec": (0, "count=2\n")}))
+    got = checks(run())["ca-trust"]
+    assert got["status"] == PASS and "2 certificates" in got["detail"], got
+    assert "crane-configmap" in got["detail"]
+    assert any(c[3] == "exec" and c[4] == HELM_CRANE
+               and "/var/cm/ca-bundle.cer" in c[-1] for c in fake.cmds)
+
+
+def test_a_token_written_in_the_deployment_is_a_warning_and_not_shown(cluster):
+    cluster(healthy_cluster(**{"get deployments": items(doc_deployment()),
+                               "get pods": items(doc_pod())}))
+    doc = run()
+    got = checks(doc)["credential"]
+    assert got["status"] == WARN and "plain text" in got["detail"]
+    assert "Deployments" in got["detail"] and "use_secret" in got["fix"]
+    assert "tok-plain" not in json.dumps(doc)
+    assert "read from the crane Deployment's env" in checks(doc)["agent-ids"]["detail"]
+    assert status(doc)["configmap"] == PASS
+    assert status(doc)["crane-pod"] == PASS
+
+
+def test_a_marker_written_in_the_deployment_fails(cluster):
+    cluster(healthy_cluster(**{"get deployments": items(doc_deployment("<AUTH_TOKEN>")),
+                               "get pods": items(doc_pod())}))
+    got = checks(run())["credential"]
+    assert got["status"] == FAIL and "a marker" in got["detail"]
+
+
+def test_inline_env_wins_over_the_configmap_and_a_secret_reference_hides_it():
+    cluster = smoke.Cluster(
+        None, None, None, "blazemeter-configmap",
+        {"data": {"A": "cm", "B": "cm", "HARBOR_ID": "cm-h"}}, None, None, None,
+        None, None, {}, {"A": "env"}, {"HARBOR_ID": ("s", "HARBOR_ID")}, {"s": []})
+    assert smoke.variables(cluster) == {"A": "env", "B": "cm"}
+    assert smoke.variables_source(cluster) == ("the ConfigMap blazemeter-configmap "
+                                               "and the crane Deployment's env")
+    assert smoke.variables_source(cluster, "A") == "the crane Deployment's env"
+    assert smoke.variables_source(cluster, "B") == "the ConfigMap blazemeter-configmap"
+
+
+def test_unread_variables_are_none_and_absent_ones_are_empty():
+    unread = _cm_cluster({})._replace(configmap=None)
+    assert smoke.variables(unread) is None
+    no_deployment = _cm_cluster({})._replace(configmap_name=None, configmap=None)
+    assert smoke.variables(no_deployment) is None
+    inline_only = no_deployment._replace(env={})
+    assert smoke.variables(inline_only) == {}
+
+
+@pytest.mark.parametrize("shape", ["configmap", "helm"])
+def test_engines_below_blazemeter_s_minimum_fail_naming_it(cluster, shape):
+    small = {"KUBERNETES_RESOURCES_LIMITS_CPU": "1",
+             "KUBERNETES_RESOURCES_LIMITS_MEMORY": "4Gi",
+             "KUBERNETES_RESOURCES_DEFAULT_CPU": "1",
+             "KUBERNETES_RESOURCES_DEFAULT_MEM": "4096"}
+    if shape == "helm":
+        cluster(helm_cluster(**{"get deployments": items(helm_deployment(**small))}))
+    else:
+        cluster(healthy_cluster(**{"get configmap blazemeter-configmap":
+                                   obj({"data": cm_data(**small)})}))
+    got = checks(run())["engine-sizing"]
+    assert got["status"] == FAIL and "BlazeMeter needs 2 CPU and 8Gi" in got["detail"]
+    assert "limited to 1 CPU / 4Gi" in got["detail"]
+
+
+def test_a_location_override_below_the_minimum_becomes_the_request_without_limits_mode(
+        cluster):
+    account = FakeAccount()
+    account.harbor.update(overrideCPU=1, overrideMemory=4096)
+    cluster(helm_cluster())
+    got = checks(run(account))["engine-overrides"]
+    assert got["status"] == FAIL and "become the engine requests" in got["detail"]
+    assert "BlazeMeter needs 2 CPU" in got["detail"]
+    assert "KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS" in got["fix"]
+
+
+def test_limits_mode_keeps_the_location_s_overrides_from_the_engines(cluster):
+    account = FakeAccount()
+    account.harbor.update(overrideCPU=1, overrideMemory=4096)
+    cluster(healthy_cluster(**{"get configmap blazemeter-configmap": obj({
+        "data": cm_data(KUBERNETES_RESOURCES_ALLOCATION_MODE="LIMITS")})}))
+    got = checks(run(account))["engine-overrides"]
+    assert got["status"] == PASS and "do not reach the engines" in got["detail"]
+
+
+def test_a_helm_crane_engine_run_reads_the_limits_from_the_deployment(cluster):
+    cluster(helm_cluster(**{"get pods": [items(helm_pod()),
+                                         items(helm_pod(), engine_pod())]}))
+    doc = run(run_test=TEST_ID)
+    got = checks(doc)["engine-size"]
+    assert got["status"] == PASS and "the crane Deployment's env" in got["detail"]
+    assert doc["ok"] is True, status(doc)
+
+
 # -- the front doors ------------------------------------------------------------------
 
 @pytest.mark.parametrize("kw", [{"engine_timeout": 0}, {"run_timeout": "10"},

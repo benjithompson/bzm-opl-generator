@@ -13,6 +13,40 @@ anything that breaks.
 
 ### Changed
 
+- **Breaking: `--format helm` now targets BlazeMeter's helm-crane chart.**
+  The bundle carries the chart (`helm-crane/`, version 1.9.0, unchanged),
+  `crane-values.yaml` and `bzm_secret.yaml`. Install with `kubectl apply -f
+  bzm_secret.yaml`, then `helm install crane ./helm-crane -f
+  crane-values.yaml`. The chart cannot carry `extra_env`, `cluster_rbac`,
+  `service_type`, `sv_istio_gateway`, `crane_ephemeral_storage`,
+  `registry_auth` or `ca_configmap_key`; the README names any that are set.
+  It refuses a CA ConfigMap that already exists, OpenShift injection, and the
+  contour and openshift virtual-service backends.
+  [docs/helm.md](docs/helm.md) lists two chart defects and how the values work
+  around them. Values written for the earlier chart do not apply to it:
+  generate the bundle again.
+
+- **Breaking: engines are 2 CPU / 8Gi at least, requests equal to limits.**
+  This is BlazeMeter's per-engine requirement. `engine_cpu_limit` and
+  `engine_mem_limit` refuse smaller values, the web page has no smaller preset,
+  and `update-location` refuses a lower `overrideCPU` or `overrideMemory`.
+  Manifests now set `KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS`, so a
+  location's low overrides no longer reach the engines (measured on crane
+  3.8.8). The helm-crane chart cannot set that mode: there, `facts`, the
+  README, `smoke` and the web page name a low override as a failure to fix in
+  BlazeMeter.
+
+- **`smoke` and `triage` read an agent that sets its variables inline**, as
+  helm-crane and BlazeMeter's kubectl manifest do, and follow `secretKeyRef`
+  without reading a secret value.
+
+- **`SECURITY-REVIEW.md` and `plan` list every host in BlazeMeter's network
+  requirements**, not only the three a performance run was seen to use.
+
+- **The web page** says "agent", not "ship"; offers Connect on the first
+  step; names the files each format's download holds; and refuses an engine
+  size below the minimum where it is typed.
+
 - **torero and richrach are described from their own code.** `IMAGES.md`,
   `images --explain` and the Images view now say what each one does: torero
   checks a test's script files and sends the result to BlazeMeter (it runs no

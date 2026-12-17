@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 
 import { fakeApi } from "./fakeApi";
-import { IGNORED_BY_FORMAT } from "./fixtures";
+import { ENGINE_MINIMUM, IGNORED_BY_FORMAT } from "./fixtures";
 import { useServedTables } from "./useServedTables";
 
 test("a table that lands is served, and one that is refused stays unread", async () => {
@@ -17,4 +17,12 @@ test("a table that lands is served, and one that is refused stays unread", async
   expect(result.current.build).toBeNull();
   expect(result.current.reservedEnv).toEqual({});
   expect(result.current.functionalities).toEqual([]);
+  expect(result.current.engineMinimum).toBeNull();
+});
+
+test("the engine minimum is served, not restated", async () => {
+  const { result } = renderHook(() => useServedTables(fakeApi({
+    engineMinimum: async () => ENGINE_MINIMUM,
+  })));
+  await waitFor(() => expect(result.current.engineMinimum).toEqual(ENGINE_MINIMUM));
 });

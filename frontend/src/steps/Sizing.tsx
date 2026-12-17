@@ -2,11 +2,12 @@
 // profile), before anything is connected. /api/plan needs no key, account or
 // cluster, and must stay that way. Nothing here applies anything: the fields
 // are the sizing, and the location panels below read them.
-import { useState } from "react";
+import { useId, useState } from "react";
 
-import { Api, SizingModel } from "../api";
+import { Api, EngineMinimum, SizingModel } from "../api";
 import { Button, cardCls, Check, Collapse, ErrorMsg, Field, Figure, inputCls, NumberInput,
          PlanCaveats, TextInput } from "../components";
+import { belowFloor } from "../engineSize";
 import { EngineSizeSelect } from "../groups/EngineSizeSelect";
 import { ENGINE_SIZES } from "../optionGroups";
 import { remove, save, SavedSizing, sizingNamed } from "../sizings";
@@ -26,6 +27,9 @@ export function Sizing(props: {
   setSaved: (v: SavedSizing[]) => void;
   /** Writes the bundle's engine size, which the sizing is for. */
   setEngine: (cpu: string | null, mem: string | null) => void;
+  /** The served engine minimum the custom fields are held to; null until
+   *  read, which refuses nothing. */
+  floor: EngineMinimum | null;
   setPerNode: (v: string) => void;
 }) {
   const { ask, inputs, models } = props;
@@ -70,6 +74,11 @@ export function Sizing(props: {
   const rated = useEngineRating(ask.engineCpu || size?.cpu,
                                 ask.engineMem || size?.mem, props.api);
   const ratedFor = (fid: string) => rated?.[fid] ?? null;
+  // A custom size below the floor is said at its field, so the server's
+  // refusal of the same value is not said a second time.
+  const refused = !!props.floor && (
+    !!belowFloor("cpu", ask.engineCpu ?? "", props.floor)
+    || !!belowFloor("mem", ask.engineMem ?? "", props.floor));
 
   const download = () => {
     if (!plan) return;
@@ -193,18 +202,16 @@ export function Sizing(props: {
             </Field>
             {preset === "custom" && (
               <>
-                <Field label="Engine CPU limit">
-                  <TextInput mono placeholder="2" value={ask.engineCpu ?? ""}
-                    onChange={(v) => props.setEngine(v, ask.engineMem ?? "")} />
-                </Field>
-                <Field label="Engine memory limit">
-                  <TextInput mono placeholder="8Gi" value={ask.engineMem ?? ""}
-                    onChange={(v) => props.setEngine(ask.engineCpu ?? "", v)} />
-                </Field>
+                <LimitField label="Engine CPU limit" which="cpu"
+                  floor={props.floor} value={ask.engineCpu ?? ""}
+                  onChange={(v) => props.setEngine(v, ask.engineMem ?? "")} />
+                <LimitField label="Engine memory limit" which="mem"
+                  floor={props.floor} value={ask.engineMem ?? ""}
+                  onChange={(v) => props.setEngine(ask.engineCpu ?? "", v)} />
               </>
             )}
           </div>
-          <ErrorMsg msg={err ?? copyErr} />
+          <ErrorMsg msg={refused ? copyErr : err ?? copyErr} />
 
           <div className={"space-y-3 transition-opacity " + (busy ? "opacity-50" : "")}>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -291,6 +298,47 @@ export function Sizing(props: {
   );
 }
 
+
+/** One custom engine limit. A value below the served floor is refused at the
+ *  field once the field is left, and the refusal clears as soon as the value
+ *  is fixed. Until then the field is not marked invalid. */
+function LimitField(props: {
+  label: string; which: "cpu" | "mem"; value: string;
+  floor: EngineMinimum | null; onChange: (v: string) => void;
+}) {
+  const id = useId();
+  const errorId = useId();
+  const [left, setLeft] = useState(false);
+  const refusal = props.floor
+    ? belowFloor(props.which, props.value, props.floor) : null;
+  const shown = left && !!refusal;
+  const min = props.floor
+    ? (props.which === "cpu" ? props.floor.cpu : props.floor.mem) : undefined;
+  return (
+    <div>
+      <label htmlFor={id} className="text-xs font-medium text-slate-600">
+        {props.label}
+      </label>
+      {/* The error is linked only while it is shown, so it is not read out
+          before anybody has typed. */}
+      <input id={id}
+        className={inputCls + " font-mono text-xs"
+          + (shown ? " border-red-400 bg-red-50" : "")}
+        value={props.value} placeholder={min}
+        aria-invalid={shown}
+        aria-describedby={shown ? errorId : undefined}
+        onChange={(e) => props.onChange(e.target.value)}
+        onBlur={() => setLeft(true)} />
+      {shown ? (
+        <p id={errorId} className="text-2xs text-red-600 mt-0.5">{refusal}</p>
+      ) : min && (
+        <span className="text-2xs text-slate-400">
+          {props.which === "cpu" ? `at least ${min} CPU` : `at least ${min}`}
+        </span>
+      )}
+    </div>
+  );
+}
 
 /** The unit as a field label (served lower-case, as prose). */
 function _cap(s: string) {

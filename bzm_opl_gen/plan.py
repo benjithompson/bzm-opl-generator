@@ -14,19 +14,16 @@ import math
 import textwrap
 
 from .bundle_options import engine_size
-from .footprint import (API_BASE, CRANE_CPU_LIMIT, CRANE_MEM_LIMIT,
+from .footprint import (CRANE_CPU_LIMIT, CRANE_MEM_LIMIT,
                         DEFAULT_THREADS_PER_ENGINE, ENGINE_DEFAULT_CPU,
                         ENGINE_DEFAULT_MEM,
                         ENGINE_DISK_GB,
-                        ENGINE_TMP_GB, ENGINE_UPLOAD_HOSTS,
+                        ENGINE_TMP_GB, DOCUMENTED_HOSTS,
                         GKE_MIN_MAX_PODS, NODE_OVERHEAD_CPU,
                         NODE_OVERHEAD_MEM, PUBLIC_REGISTRY,
                         TYPICAL_SYSTEM_PODS)
 from .quantity import format_cpu, format_memory, parse_cpu, parse_memory
 
-
-# The API host the agent registers against, for the egress list.
-API_HOST = API_BASE.split("/")[2]
 
 # Virtual users on an ENGINE_DEFAULT_CPU/MEM engine. Other sizes scale on the
 # tighter of the CPU and memory ratios.
@@ -181,7 +178,7 @@ def _sizing_row(functionality, target, figure, cpu, mem):
 
 def _sizing_rows(users, vus_per_engine, sizings, cpu, mem):
     """Every sizing requested, in model order. `users` is the performance
-    model's target under its long-standing name.
+    model's target.
     """
     given = []
     if _given(users):
@@ -325,8 +322,8 @@ def capacity_plan(users=None, vus_per_engine=None, engine_cpu=None,
             "cpu_limit": CRANE_CPU_LIMIT, "memory_limit": CRANE_MEM_LIMIT,
         },
         # The four location settings, in core.LOCATION_SETTINGS' names and
-        # units. The overrides set the engine requests; unset, engines schedule
-        # at the default requests and pack onto one node.
+        # units. Under the helm chart or docker the overrides set the engine
+        # requests; the manifests pin their own.
         "location": {
             "slots": per_agent,
             "threads_per_engine": vus,
@@ -335,7 +332,7 @@ def capacity_plan(users=None, vus_per_engine=None, engine_cpu=None,
             "override_cpu": cpu // 1000 if cpu % 1000 == 0 else None,
             "override_memory": mem // (1024 ** 2),
         },
-        "egress": [API_HOST, *ENGINE_UPLOAD_HOSTS, PUBLIC_REGISTRY.split("/")[0]],
+        "egress": [*DOCUMENTED_HOSTS, PUBLIC_REGISTRY.split("/")[0]],
         "warnings": _warnings(rows, driver, cpu, mem, per_node, supported),
     }
 
@@ -413,10 +410,11 @@ def _warnings(rows, driver, cpu, mem, per_node, supported):
             f"On GKE a node pool cannot be told to hold fewer than "
             f"{GKE_MIN_MAX_PODS} pods, so after about {TYPICAL_SYSTEM_PODS} "
             f"system pods there is room for {gke_engines} engines a node whatever "
-            f"this plan says. What keeps them apart there is setting the "
-            f"location's overrideCPU and overrideMemory, because the scheduler "
-            f"places pods on requests; the nodepools.md in a generated bundle has "
-            f"the rest.")
+            f"this plan says. What keeps them apart there is the engine "
+            f"requests, because the scheduler places pods on requests. The "
+            f"generated manifests set them equal to the limits; with the helm "
+            f"chart the location's overrideCPU and overrideMemory decide them. "
+            f"The nodepools.md in a generated bundle has the rest.")
     return out
 
 
@@ -692,9 +690,9 @@ def _vus_assumption(row, p):
 
 
 def _blazemeter_section(p):
-    """The four BlazeMeter location settings that must match the plan. Unset
-    overrides schedule engines at the default requests and pack the run onto
-    one node.
+    """The four BlazeMeter location settings that must match the plan. The
+    overrides decide the engine requests only where the bundle does not pin
+    them (the helm chart, docker).
     """
     loc = p["location"]
     driver = next(r for r in p["sizings"] if r["functionality"] == p["driven_by"])
@@ -738,13 +736,18 @@ def _blazemeter_section(p):
         "",
         "The generated manifests set each engine's requests equal to its limits, "
         "which is",
-        "what the Kubernetes scheduler places on. The last two fields, if set, "
-        "replace those",
-        "requests: leave them unset or set them to the values above. Set lower, "
-        "every engine",
-        f"asks for a fraction of what it uses, the autoscaler adds fewer than "
-        f"{p['nodes']} node(s),",
-        "and the run lands on a cluster smaller than this document justifies.",
+        "what the Kubernetes scheduler places on, and pin them with",
+        "`KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS`, so the last two fields "
+        "cannot lower them.",
+        "The helm-crane chart and a docker agent have no such pin: there the "
+        "last two fields,",
+        "if set, replace those requests. Leave them unset or set them to the "
+        "values above.",
+        f"Set lower, every engine asks for a fraction of what it uses, the "
+        f"autoscaler adds",
+        f"fewer than {p['nodes']} node(s), and the run lands on a cluster "
+        f"smaller than this document",
+        "justifies.",
         "",
         "**None of that waits for the cluster.** A private location and its agent "
         "are",

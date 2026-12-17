@@ -76,11 +76,11 @@ export function placeholderWarning(blanks: string[]): string {
   const named = blanks.map((k) => `${k} (${marker(k)})`);
   const list = named.length === 1 ? named[0]
     : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
-  const is = blanks.length === 1 ? "is" : "are";
-  return `${list} ${is} empty, so the bundle will carry ${blanks.length === 1
-    ? "that marker" : "those markers"} instead. It cannot be applied until `
-    + `${blanks.length === 1 ? "it is" : "they are"} filled in — here, or in `
-    + `the files afterwards.`;
+  return blanks.length === 1
+    ? `${list} is empty, so the bundle carries its marker and cannot be `
+      + "applied until it is filled in, here or in the files."
+    : `${list} are empty, so the bundle carries their markers and cannot be `
+      + "applied until they are filled in, here or in the files.";
 }
 
 // -- the download step's list -------------------------------------------------

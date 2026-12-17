@@ -406,6 +406,32 @@ def test_an_unreadable_namespace_object_is_neither_missing_nor_crane_less():
     assert "namespace-missing" not in rules(doc)
 
 
+@pytest.mark.parametrize("labels,container,role", [
+    ({"role": "role-crane"}, "other", "crane"),
+    ({"role": "crane-role", "crane": "ready"}, "crane-container", "crane"),
+    ({"role": "perf-role", "crane": "ready"}, "other", "crane"),
+    ({"role": "perf-role"}, "other", "other"),
+    ({}, "crane-container", "crane"),
+    ({}, "bzm-crane-s1", "crane"),
+    ({"ship_id": "s1"}, "other", "crane"),
+    ({}, "other", "other"),
+])
+def test_crane_is_known_by_either_bundle_s_labels_or_its_container(labels, container,
+                                                                   role):
+    p = pod(name="myrelease-6d5b8c7f9-zz9qq", container=container, labels=labels)
+    assert triage.pod_role(p) == role
+
+
+def test_an_engine_that_carries_a_ship_id_label_is_still_an_engine():
+    assert triage.pod_role(engine(labels={"ship_id": "s1"})) == "engine"
+
+
+def test_a_helm_crane_pod_is_not_a_missing_crane():
+    helm = pod(name="perf-7c9d8f6b5-abcde", container="crane-container",
+               labels={"role": "perf-role", "crane": "ready"})
+    assert "crane-missing" not in rules(run(pods=[helm, engine()]))
+
+
 # -- what no rule knows -----------------------------------------------------------
 
 def test_unknown_warnings_are_listed_grouped_and_counted():

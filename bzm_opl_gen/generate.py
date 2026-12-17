@@ -62,7 +62,7 @@ def generate(facts, options):
         raise ValueError(f"output_format must be one of {OUTPUT_FORMATS}, "
                          f"got {o['output_format']!r}")
 
-    # Refuse bad values now rather than at apply time. Each validator asks
+    # Refuse bad values here, not at apply time. Each validator asks
     # ignored_options() first, so none refuses a field its format lacks.
     auth_token(o)
     engine_size(o)
@@ -77,9 +77,8 @@ def generate(facts, options):
         objects = None
     elif o["output_format"] == "helm":
         out = render_helm.render(facts, o, ca)
-        # The chart renders the same objects as the manifests (held equal by
-        # tests/helm_parity.py), so the review reads those.
-        objects = render_manifests.render(facts, o, ca, sv, sa)
+        # The objects the chart installs (held equal by tests/helm_parity.py).
+        objects = render_helm.objects(facts, o, ca)
     else:
         out = render_manifests.render(facts, o, ca, sv, sa)
         objects = out
@@ -151,7 +150,7 @@ def load_profile(outdir):
 # Every field a bundle carries the AUTH_TOKEN under: the variable's own name
 # and the chart value's. existing_auth_token and core.redact_tokens both read
 # it.
-TOKEN_FIELDS = ("AUTH_TOKEN", "authToken")
+TOKEN_FIELDS = ("AUTH_TOKEN", "authtoken")
 
 # The files those fields are written into.
 TOKEN_FILES = (SECRET_FILE, CONFIGMAP_FILE, HELM_VALUES_FILE)

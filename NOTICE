@@ -19,5 +19,9 @@ private locations and is not a BlazeMeter product, is not endorsed by or
 affiliated with the makers of BlazeMeter, and carries no BlazeMeter support
 commitment. BlazeMeter is a trademark of its respective owner.
 
+bzm_opl_gen/templates/helm-crane is BlazeMeter's helm-crane chart
+(https://github.com/Blazemeter/helm-crane), copied unchanged under the Apache
+License, Version 2.0. Its own LICENSE file is beside it.
+
 Container images referenced by the generated manifests are published by
 BlazeMeter under their own terms and are not redistributed here.

@@ -1,7 +1,7 @@
 // Payloads shared by more than one test file, declared once each. Copies of
 // served tables are held equal to the Python originals by tests/test_server.py.
 import {
-  AgentEnvVar, SizingModel, SlotMinimum,
+  AgentEnvVar, EngineMinimum, SizingModel, SlotMinimum,
 } from "./api";
 
 /** core.SLOT_MINIMUMS as /api/slot-minimums serves it. The only copy, held
@@ -14,6 +14,10 @@ export const SLOT_MINIMUMS: Record<string, SlotMinimum> = {
       + "Private Location with the GUI Functional Functionality enabled.",
   },
 };
+
+/** core.engine_minimum() as /api/engine-minimum serves it. The only copy,
+ *  held equal by test_server.py. */
+export const ENGINE_MINIMUM: EngineMinimum = { cpu: "2", mem: "8Gi" };
 
 /** plan.SIZING_MODELS as /api/sizing-models serves it. The only copy, held
  *  equal by test_server.py; `measured: false` must stay as served. */
@@ -48,6 +52,19 @@ export const IGNORED_BY_FORMAT: Record<string, Record<string, string>> = {
       + "which reads the certificate from sv_tls_secret",
     sv_tls_key: "a Kubernetes agent serves its endpoints through the ingress, "
       + "which reads the key from sv_tls_secret",
+    extra_env: "the helm-crane chart has no field for extra agent variables; "
+      + "use --format manifests to set them",
+    cluster_rbac: "the helm-crane chart always creates the nodes ClusterRole",
+    service_type: "the helm-crane chart sets CLUSTERIP with service "
+      + "virtualization on, and leaves crane's default (NODEPORT) "
+      + "otherwise",
+    sv_istio_gateway: "the helm-crane chart creates its own Gateway, "
+      + "<release>-gateway",
+    crane_ephemeral_storage: "the helm-crane chart has no ephemeral-storage "
+      + "field for crane's own pod",
+    registry_auth: "the helm-crane chart has no registry credentials; use "
+      + "pull_secret",
+    ca_configmap_key: "the helm-crane chart names its CA files itself",
   },
   docker: {
     platform: "there is no OpenShift/Kubernetes distinction on a docker host",
@@ -112,6 +129,7 @@ export const RESERVED_ENV: Record<string, string | null> = {
   KUBERNETES_LIMITS_EPHEMERAL_STORAGE: "engine_ephemeral_limit_mb",
   KUBERNETES_NODE_SELECTOR_JSON: "engine_node_selector",
   KUBERNETES_REQUESTS_EPHEMERAL_STORAGE: "engine_ephemeral_request_mb",
+  KUBERNETES_RESOURCES_ALLOCATION_MODE: "engine_cpu_limit",
   KUBERNETES_RESOURCES_DEFAULT_CPU: "engine_cpu_limit",
   KUBERNETES_RESOURCES_DEFAULT_MEM: "engine_mem_limit",
   KUBERNETES_RESOURCES_LIMITS_CPU: "engine_cpu_limit",

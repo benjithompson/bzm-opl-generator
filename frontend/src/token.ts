@@ -3,6 +3,7 @@
 // How a bundle's token arrived is core's rule (TokenReport); this only says it
 // before the click, and produces the request so no caller converts a flag.
 import { TokenBranch, TokenReport, TokenRequest } from "./api";
+import { marker } from "./placeholder";
 
 /** What a rotation does, named against the agent it does it to. Shown before
  *  the click, the one moment it can still be reconsidered. */
@@ -23,19 +24,22 @@ export interface DownloadPlan {
 }
 
 const CARRIES: Record<TokenBranch, string> = {
-  given: "the generated AUTH_TOKEN",
-  rotated: "a NEW AUTH_TOKEN, issued now",
+  given: "the AUTH_TOKEN from step 1",
+  rotated: "a new AUTH_TOKEN, issued now",
   // No request from this page produces `reused`, but the server may still send
   // it, and a missing sentence would leave the line blank.
   reused: "the AUTH_TOKEN already in that folder",
-  placeholder: "AUTH_TOKEN left as a placeholder — fill it in before applying",
+  placeholder: `the AUTH_TOKEN as its marker, ${marker("auth_token")}; `
+    + "fill it in before you apply the bundle",
 };
 
 /** What the next download will do, from the preview's own report. Before the
- *  first preview (`report` null) the hint assumes a placeholder and
- *  `incomplete` is "unread". */
-export function downloadPlan(report: TokenReport | null): DownloadPlan {
-  const branch = report?.branch ?? "placeholder";
+ *  first preview (`report` null) the hint follows whether a token is in the
+ *  field (`supplied`), and `incomplete` is "unread". */
+export function downloadPlan(
+  report: TokenReport | null, supplied: boolean,
+): DownloadPlan {
+  const branch = report?.branch ?? (supplied ? "given" : "placeholder");
   return { request: { rotate_token: false }, hint: CARRIES[branch],
            incomplete: report ? branch === "placeholder" : "unread" };
 }

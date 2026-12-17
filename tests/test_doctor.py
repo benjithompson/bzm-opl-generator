@@ -78,9 +78,12 @@ def _find(checks, needle):
     return hits[0]
 
 
-# Location overrides below the 2 CPU / 8Gi engine: they replace the bundle's
-# requests, which is the only way engines request less than their limits.
+# Location overrides below the 2 CPU / 8Gi engine. Under a helm bundle they
+# replace the bundle's requests, which is the only way engines request less
+# than their limits; manifests set KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS
+# and keep their own.
 LOW_OVERRIDES = {**FACTS, "override_cpu": 1, "override_memory": 1024}
+HELM = {"output_format": "helm"}
 
 
 def _statuses(checks):
@@ -180,12 +183,12 @@ def test_manual_facts_with_a_slot_count_of_zero_still_fail():
 
 @pytest.mark.parametrize("threads,opts,status", [
     (500, {}, doctor.PASS),                                            # the documented pairing
-    (250, {"engine_cpu_limit": "1", "engine_mem_limit": "4Gi"}, doctor.PASS),
-    (500, {"engine_cpu_limit": "1", "engine_mem_limit": "4Gi"}, doctor.WARN),
+    (1000, {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}, doctor.PASS),
+    (1500, {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}, doctor.WARN),
     (1000, {}, doctor.WARN),
     (500, {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}, doctor.PASS),
     # Memory is the binding constraint here, not CPU.
-    (500, {"engine_cpu_limit": "4", "engine_mem_limit": "2Gi"}, doctor.WARN),
+    (1000, {"engine_cpu_limit": "4", "engine_mem_limit": "8Gi"}, doctor.WARN),
 ])
 def test_threads_per_engine_verdicts(threads, opts, status):
     checks = doctor.check_threads_per_engine({**FACTS, "threads_per_engine": threads}, opts, {})
@@ -194,9 +197,9 @@ def test_threads_per_engine_verdicts(threads, opts, status):
 
 def test_threads_per_engine_names_the_arithmetic():
     c = doctor.check_threads_per_engine(
-        {**FACTS, "threads_per_engine": 500},
-        {"engine_cpu_limit": "1", "engine_mem_limit": "4Gi"}, {})[0]
-    assert "250" in c.detail and "500" in c.detail
+        {**FACTS, "threads_per_engine": 1500},
+        {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}, {})[0]
+    assert "1500" in c.detail and "1000" in c.detail
 
 
 def test_threads_per_engine_silent_when_unset():
@@ -423,9 +426,9 @@ def test_engine_requests_fall_back_to_cranes_default():
 
 
 def test_packing_uses_the_locations_requests_not_the_default():
-    """Packing is judged on the location's override requests, not crane's
-    default."""
-    opts = dict(SPLIT, engine_cpu_limit="2", engine_mem_limit="8Gi")
+    """Under a helm bundle, packing is judged on the location's override
+    requests, not crane's default."""
+    opts = dict(SPLIT, engine_cpu_limit="2", engine_mem_limit="8Gi", **HELM)
     facts = dict(FACTS, override_cpu=2, override_memory=8192)
     # 3 CPU / 12Gi holds exactly one such engine once the requests are honest --
     # and note maxPods is wide open at 32, which is the point: with truthful
@@ -438,9 +441,10 @@ def test_packing_uses_the_locations_requests_not_the_default():
 
 
 def test_packing_names_the_location_overrides_as_the_fix():
-    """Location overrides below the limits replace the bundle's requests; the
-    verdict names them and the value that closes the gap."""
-    opts = dict(SPLIT, engine_cpu_limit="2", engine_mem_limit="8Gi")
+    """Under a helm bundle, location overrides below the limits replace the
+    bundle's requests; the verdict names them and the value that closes the
+    gap."""
+    opts = dict(SPLIT, engine_cpu_limit="2", engine_mem_limit="8Gi", **HELM)
     node = _engine_node("e1", cpu="16", mem="64Gi", pods=110)
     c = _find(doctor.check_engine_packing(LOW_OVERRIDES, opts, {"nodes": [node]}),
               "engine packing")
@@ -548,8 +552,25 @@ def test_capacity_does_not_spend_crane_out_of_a_pool_it_is_not_on():
 # Crane stamps engine requests from the location (250m/256Mi unset) whatever
 # the limits say, and the scheduler places on requests.
 
-def test_engine_packing_warns_when_requests_let_engines_pile_onto_one_node():
+def test_manifests_keep_their_requests_whatever_the_location_overrides():
+    """ALLOCATION_MODE=LIMITS: low location overrides do not change what a
+    manifests bundle's engines request, so packing and the LimitRange are
+    judged on the bundle's 2 CPU / 8Gi."""
     opts = dict(SPLIT, engine_cpu_limit="2", engine_mem_limit="8Gi")
+    node = _engine_node("e1", cpu="3", mem="12Gi", pods=110)
+    c = _find(doctor.check_engine_packing(LOW_OVERRIDES, opts, {"nodes": [node]}),
+              "engine packing")
+    assert c.status == doctor.PASS
+    assert "KUBERNETES_RESOURCES_DEFAULT" in c.detail and "overrideCPU" not in c.detail
+    lr = {"metadata": {"name": "ratio"},
+          "spec": {"limits": [{"type": "Container",
+                               "maxLimitRequestRatio": {"cpu": "1", "memory": "1"}}]}}
+    assert _statuses(doctor.check_limitrange(LOW_OVERRIDES, {}, {"limitranges": [lr]})) \
+        == {doctor.PASS}
+
+
+def test_engine_packing_warns_when_requests_let_engines_pile_onto_one_node():
+    opts = dict(SPLIT, engine_cpu_limit="2", engine_mem_limit="8Gi", **HELM)
     # 16 CPU / 64Gi runs 8 engines but *accepts* 16 by the location's requests.
     checks = doctor.check_engine_packing(LOW_OVERRIDES, opts,
                                          {"nodes": [_engine_node("e1")]})
@@ -596,9 +617,11 @@ def test_the_recipe_builds_a_pool_the_checker_passes():
     c = _find(doctor.check_engine_packing(FACTS, opts, {"nodes": [node]}),
               "engine packing")
     assert c.status == doctor.PASS
-    # ...and without the ceiling, under low location overrides, it warns.
+    # ...and without the ceiling, under low location overrides that a helm
+    # bundle lets through, it warns.
     loose = _engine_node("e2", cpu="3", mem="10Gi", pods=110)
-    assert _find(doctor.check_engine_packing(LOW_OVERRIDES, opts, {"nodes": [loose]}),
+    assert _find(doctor.check_engine_packing(LOW_OVERRIDES, {**opts, **HELM},
+                                             {"nodes": [loose]}),
                  "engine packing").status == doctor.WARN
 
 
@@ -649,24 +672,25 @@ def test_capacity_aggregate_fails_and_counts_engines():
 
 
 def test_capacity_uses_the_configured_engine_size():
-    """Sized down for a laptop, one engine fits the same node that cannot hold
-    a documented 2 CPU / 8Gi one."""
-    opts = {"engine_cpu_limit": "1", "engine_mem_limit": "4Gi"}
-    assert _find(doctor.check_capacity({**FACTS, "slots": 1}, opts, {"nodes": [_node()]}),
-                 "per-node").status == doctor.PASS
-    assert _find(doctor.check_capacity({**FACTS, "slots": 1}, {}, {"nodes": [_node()]}),
+    """Sized up, one engine no longer fits a node that holds a default
+    2 CPU / 8Gi one."""
+    node = _node(cpu="8", mem="12Gi")
+    opts = {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}
+    assert _find(doctor.check_capacity({**FACTS, "slots": 1}, opts, {"nodes": [node]}),
                  "per-node").status == doctor.FAIL
+    assert _find(doctor.check_capacity({**FACTS, "slots": 1}, {}, {"nodes": [node]}),
+                 "per-node").status == doctor.PASS
 
 
 def test_capacity_aggregate_spends_cranes_own_share():
-    """Crane runs in the same namespace: a 5.8Gi node cannot hold both crane
-    (2Gi) and a 4Gi engine, even though the engine alone fits."""
-    opts = {"engine_cpu_limit": "1", "engine_mem_limit": "4Gi"}
-    agg = _find(doctor.check_capacity({**FACTS, "slots": 1}, opts, {"nodes": [_node()]}),
-                "aggregate")
-    assert agg.status == doctor.FAIL
+    """Crane runs in the same namespace: a 9Gi node cannot hold both crane
+    (2Gi) and an 8Gi engine, even though the engine alone fits."""
+    node = lambda name: _node(name, cpu="4", mem="9Gi")
+    checks = doctor.check_capacity({**FACTS, "slots": 1}, {}, {"nodes": [node("n1")]})
+    assert _find(checks, "per-node").status == doctor.PASS
+    assert _find(checks, "aggregate").status == doctor.FAIL
     # Two of those nodes leave room once crane is paid for.
-    assert _find(doctor.check_capacity({**FACTS, "slots": 1}, opts, {"nodes": [_node("n1"), _node("n2")]}),
+    assert _find(doctor.check_capacity({**FACTS, "slots": 1}, {}, {"nodes": [node("n1"), node("n2")]}),
                  "aggregate").status == doctor.PASS
 
 
@@ -731,22 +755,23 @@ def test_limitrange_max_below_engine_fails():
 
 def test_limitrange_min_above_the_request_fails():
     """A LimitRange min above the request crane sets (here the location's
-    overrides) FAILs."""
+    overrides, under a helm bundle) FAILs."""
     lr = {"metadata": {"name": "floor"},
           "spec": {"limits": [{"type": "Container",
                                "min": {"cpu": "1500m", "memory": "2Gi"}}]}}
-    c = doctor.check_limitrange(LOW_OVERRIDES, {}, {"limitranges": [lr]})[0]
+    c = doctor.check_limitrange(LOW_OVERRIDES, HELM, {"limitranges": [lr]})[0]
     assert c.status == doctor.FAIL
     assert "min cpu" in c.detail
 
 
 def test_limitrange_ratio_tighter_than_the_engines_own_gap_fails():
-    """Location overrides of 1 / 1024MB against 2 / 8Gi limits are a 2x and 8x
-    ratio; a maxLimitRequestRatio below that rejects the engine."""
+    """Under a helm bundle, location overrides of 1 / 1024MB against 2 / 8Gi
+    limits are a 2x and 8x ratio; a maxLimitRequestRatio below that rejects
+    the engine."""
     lr = {"metadata": {"name": "ratio"},
           "spec": {"limits": [{"type": "Container",
                                "maxLimitRequestRatio": {"cpu": "1.5", "memory": "4"}}]}}
-    c = doctor.check_limitrange(LOW_OVERRIDES, {}, {"limitranges": [lr]})[0]
+    c = doctor.check_limitrange(LOW_OVERRIDES, HELM, {"limitranges": [lr]})[0]
     assert c.status == doctor.FAIL
     assert "maxLimitRequestRatio" in c.detail
 
@@ -778,11 +803,15 @@ def test_limitrange_conflicting_defaults_warn():
 
 def test_limitrange_max_measured_against_the_configured_engine():
     lr = {"metadata": {"name": "team-caps"},
-          "spec": {"limits": [{"type": "Container", "max": {"cpu": "1", "memory": "4Gi"},
-                               "default": {"cpu": "1", "memory": "4Gi"},
-                               "defaultRequest": {"cpu": "1", "memory": "4Gi"}}]}}
-    opts = {"engine_cpu_limit": "1", "engine_mem_limit": "4Gi"}
+          "spec": {"limits": [{"type": "Container", "max": {"cpu": "4", "memory": "16Gi"},
+                               "default": {"cpu": "4", "memory": "16Gi"},
+                               "defaultRequest": {"cpu": "4", "memory": "16Gi"}}]}}
+    opts = {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}
     assert _statuses(doctor.check_limitrange(FACTS, opts, {"limitranges": [lr]})) == {doctor.PASS}
+    caps = {"metadata": {"name": "team-caps"},
+            "spec": {"limits": [{"type": "Container", "max": {"cpu": "2", "memory": "8Gi"}}]}}
+    assert _statuses(doctor.check_limitrange(FACTS, {}, {"limitranges": [caps]})) == {doctor.PASS}
+    assert doctor.check_limitrange(FACTS, opts, {"limitranges": [caps]})[0].status == doctor.FAIL
 
 
 # -- check_resourcequota ----------------------------------------------------
@@ -1531,10 +1560,10 @@ def test_evaluate_derives_engine_limits_from_the_location(monkeypatch):
     seen = {}
     monkeypatch.setattr(doctor, "run_check",
                         lambda check, facts, opts, cluster: seen.update(opts) or [])
-    facts = {**FACTS, "override_cpu": 1, "override_memory": 4096}
+    facts = {**FACTS, "override_cpu": 4, "override_memory": 16384}
     doctor.evaluate(facts, {}, "blazemeter", cluster_data=UNREAD_ALL, probes={})
-    assert seen["engine_cpu_limit"] == "1"
-    assert seen["engine_mem_limit"] == "4Gi"
+    assert seen["engine_cpu_limit"] == "4"
+    assert seen["engine_mem_limit"] == "16Gi"
     # An explicit option still wins -- a replayed profile speaks through opts.
     seen.clear()
     doctor.evaluate(facts, {"engine_cpu_limit": "2", "engine_mem_limit": "8Gi"},

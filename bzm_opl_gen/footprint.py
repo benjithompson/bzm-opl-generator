@@ -12,6 +12,14 @@ API_BASE = "https://a.blazemeter.com/api/v4"
 # host alone. The live rig tells engine traffic apart by these.
 ENGINE_UPLOAD_HOSTS = ("data.blazemeter.com", "storage.blazemeter.com")
 
+# Every host BlazeMeter's private-location network requirements name. A
+# firewall that allows hosts by name needs all of them, including those no
+# observed run reached.
+DOCUMENTED_HOSTS = ("a.blazemeter.com", "data.blazemeter.com",
+                    "storage.blazemeter.com", "auth.blazemeter.com",
+                    "mock.blazemeter.com", "bard.blazemeter.com",
+                    "tdm.blazemeter.com", "analytics.blazemeter.com")
+
 # BlazeMeter's public registry: the default DOCKER_REGISTRY.
 PUBLIC_REGISTRY = "gcr.io/verdant-bulwark-278"
 
@@ -19,10 +27,14 @@ PUBLIC_REGISTRY = "gcr.io/verdant-bulwark-278"
 # location with threadsPerEngine unset cannot start a test.
 DEFAULT_THREADS_PER_ENGINE = 500
 
-# BlazeMeter's documented engine footprint, used where the bundle pins no
-# limits.
+# An engine's CPU and memory, used for both requests and limits. BlazeMeter's
+# system requirements ask for 2 cores and 8GB per engine, and an engine below
+# that throttles or is OOMKilled mid-run, so it is also the floor: a bundle
+# may size engines larger, never smaller.
 ENGINE_DEFAULT_CPU = "2"
 ENGINE_DEFAULT_MEM = "8Gi"
+ENGINE_MIN_CPU_MILLI = 2000
+ENGINE_MIN_MEM_MB = 8192
 
 # Disk per concurrent engine, in decimal GB as the docs quote it.
 ENGINE_DISK_GB = 60
@@ -65,11 +77,6 @@ def engine_requests(facts, bundle=None):
     return (f"{cpu}" if cpu else fallback[0],
             f"{mem}Mi" if mem else fallback[1])
 
-
-# The smallest overrideMemory (MB) read as an engine size. The field's unit is
-# unreliable and a derived 32Mi limit is an engine OOMKilled at start, so below
-# this the default applies. An explicit engine_mem_limit is never floored.
-ENGINE_MIN_DERIVED_MEM_MB = 1024
 
 # What a managed node reserves for itself (kubelet reservations and the
 # eviction threshold) before any pod: a working allowance for sizing advice,

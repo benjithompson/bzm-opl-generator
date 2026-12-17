@@ -30,12 +30,15 @@ Run it with `run_in_background: true` and poll with
 `until grep -qE "LIVE TEST|Traceback"`. `PYTHONUNBUFFERED=1` makes the log
 stream; `kubectl get pods` is the live view. Allow 12–20 min with every flag.
 
-**Cluster.** `--cluster minikube` runs a 4 CPU / 6g node, which fits only the
-rig's default 1 CPU / 4Gi engine. `--cluster kind` uses the kind cluster
-`bzm-opl-test`, creating it if absent; one that already existed is never
-deleted. Kind nodes see the whole VM, so a 2 CPU / 8Gi engine
-(`--engine-cpu 2 --engine-mem 8Gi`) fits. The registry
-blackhole and `--contain-egress` (calico) are minikube-only.
+**Cluster.** Engines are 2 CPU / 8Gi at least, so `--run-test` needs a node
+with that much free. `--cluster kind` uses the kind cluster `bzm-opl-test`,
+creating it if absent; one that already existed is never deleted. Kind nodes
+see the whole VM, so a 2 CPU / 8Gi engine fits. `--cluster current` uses the
+current kubectl context, for example a scratch kind cluster. `--cluster
+minikube` runs a 4 CPU / 6g node: it serves crane-only runs, the registry
+blackhole and `--contain-egress` (calico), which are minikube-only, but no
+engine. `livetest` does not install a chart; verify a helm bundle by hand
+(`helm install`, then `smoke`).
 
 ## After a run
 
@@ -117,8 +120,8 @@ does not remove keys a patch added; remove them with a JSON patch.
   `colima ssh -- sudo sysctl -w fs.inotify.max_user_instances=8192`.
 - `docker image prune --filter until=…` filters on *build* date and deletes
   BlazeMeter images the day you pull them.
-- arm64: BlazeMeter images are amd64-only; size engines down
-  (`--engine-cpu 1 --engine-mem 4Gi`). Pin `mitmproxy:11.1.3` (12+ SIGILLs).
+- arm64: BlazeMeter images are amd64-only and run emulated. Pin
+  `mitmproxy:11.1.3` (12+ SIGILLs).
 
 ## Virtual services by hand
 

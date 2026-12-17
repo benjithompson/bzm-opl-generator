@@ -8,7 +8,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from bzm_opl_gen import doctor, plan  # noqa: E402
+from bzm_opl_gen import doctor, footprint, plan  # noqa: E402
 from test_core import _imports  # noqa: E402
 
 
@@ -146,8 +146,8 @@ def test_doctor_judges_against_the_same_ratio_the_planner_sizes_from():
     """The planner and the preflight must not disagree: a plan doctor then
     WARNs about is worse than either alone. This is the one assertion that
     would catch the ratio being restated in one of them."""
-    opts = {"engine_cpu_limit": "1", "engine_mem_limit": "4Gi"}
-    supported = plan.supported_vus(1000, 4 * 1024 ** 3)
+    opts = {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}
+    supported = plan.supported_vus(4000, 16 * 1024 ** 3)
     checks = doctor.check_threads_per_engine(
         {"threads_per_engine": supported}, opts, {})
     assert [c.status for c in checks] == ["PASS"]
@@ -444,29 +444,31 @@ def test_default_threads_are_marked_as_assumed():
 
 
 def test_the_assumed_figure_follows_the_engine_size():
-    """500 is BlazeMeter's figure for its 2 CPU / 8Gi engine; other sizes
-    scale it."""
-    small = plan.capacity_plan(10000, engine_cpu="1", engine_mem="4Gi")
+    """500 is BlazeMeter's figure for its 2 CPU / 8Gi engine; larger sizes
+    scale it. A smaller engine is below the floor and refused."""
     standard = plan.capacity_plan(10000)
     large = plan.capacity_plan(10000, engine_cpu="4", engine_mem="16Gi")
-    assert [p["vus_per_engine"] for p in (small, standard, large)] \
-        == [250, 500, 1000]
-    assert [p["engines"] for p in (small, standard, large)] == [40, 20, 10]
-    assert all(p["vus_per_engine_assumed"] for p in (small, standard, large))
+    huge = plan.capacity_plan(10000, engine_cpu="8", engine_mem="32Gi")
+    assert [p["vus_per_engine"] for p in (standard, large, huge)] \
+        == [500, 1000, 2000]
+    assert [p["engines"] for p in (standard, large, huge)] == [20, 10, 5]
+    assert all(p["vus_per_engine_assumed"] for p in (standard, large, huge))
+    with pytest.raises(ValueError, match="engine_cpu_limit"):
+        plan.capacity_plan(10000, engine_cpu="1", engine_mem="4Gi")
 
 
 def test_an_assumed_figure_never_warns_about_itself():
     """The over-threading warning is only for a *supplied* figure the engine
     cannot carry."""
-    for cpu, mem in (("1", "4Gi"), ("2", "8Gi"), ("4", "16Gi")):
+    for cpu, mem in (("2", "8Gi"), ("4", "16Gi"), ("8", "32Gi")):
         p = plan.capacity_plan(10000, engine_cpu=cpu, engine_mem=mem)
         assert not any("throttle" in w for w in p["warnings"]), (cpu, mem)
 
 
 def test_a_supplied_figure_is_still_judged_against_the_engine():
-    p = plan.capacity_plan(10000, vus_per_engine=500,
-                           engine_cpu="1", engine_mem="4Gi")
-    assert p["vus_per_engine"] == 500
+    p = plan.capacity_plan(10000, vus_per_engine=1500,
+                           engine_cpu="4", engine_mem="16Gi")
+    assert p["vus_per_engine"] == 1500
     assert any("throttle" in w for w in p["warnings"])
 
 
@@ -515,8 +517,7 @@ def test_document_leads_with_what_to_provision():
 
 def test_document_names_the_egress_hosts_a_firewall_rule_needs():
     doc = plan.plan_document(plan.capacity_plan(1000))
-    for host in ("a.blazemeter.com", "data.blazemeter.com",
-                 "storage.blazemeter.com"):
+    for host in footprint.DOCUMENTED_HOSTS:
         assert host in doc
 
 
@@ -539,12 +540,14 @@ def test_document_states_the_override_fields_and_why():
     doc = plan.plan_document(plan.capacity_plan(5000))
     assert "overrideCPU" in doc and "overrideMemory" in doc
     assert "requests equal to its limits" in doc
-    assert "replace those" in doc
+    # Manifests pin the requests; the chart and docker let the fields replace them.
+    assert "KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS" in doc
+    assert "helm-crane chart" in doc and "replace those" in doc
 
 
 def test_document_warns_when_the_engine_is_too_small_for_the_threads():
-    p = plan.capacity_plan(5000, vus_per_engine=500,
-                           engine_cpu="1", engine_mem="4Gi")
+    p = plan.capacity_plan(5000, vus_per_engine=1500,
+                           engine_cpu="4", engine_mem="16Gi")
     assert p["warnings"]
     assert "throttle" in " ".join(p["warnings"])
     assert "Worth knowing" in plan.plan_document(p)
@@ -564,8 +567,8 @@ def test_sharing_a_node_is_warned_about_but_allowed():
 def test_warnings_are_prose_in_both_places_they_are_shown():
     """They go into the Markdown document and into the web panel, which renders
     neither backticks nor `--`. One wording has to read correctly in both."""
-    plans = [plan.capacity_plan(5000, vus_per_engine=500,
-                                engine_cpu="1", engine_mem="4Gi"),
+    plans = [plan.capacity_plan(5000, vus_per_engine=1500,
+                                engine_cpu="4", engine_mem="16Gi"),
              plan.capacity_plan(5000, engines_per_node=4),
              plan.capacity_plan(5000)]
     for w in [w for p in plans for w in p["warnings"]]:
@@ -600,11 +603,11 @@ def test_document_does_not_mention_agents_when_there_is_one():
 
 
 def test_a_fractional_engine_has_no_whole_core_request():
-    """overrideCPU takes whole cores, so a 500m engine gets None rather than
+    """overrideCPU takes whole cores, so a 2500m engine gets None rather than
     a value the field cannot hold."""
-    p = plan.capacity_plan(100, engine_cpu="500m", engine_mem="2Gi")
+    p = plan.capacity_plan(100, engine_cpu="2500m", engine_mem="10Gi")
     assert p["location"]["override_cpu"] is None
-    assert p["location"]["override_memory"] == 2048
+    assert p["location"]["override_memory"] == 10240
     doc = plan.plan_document(p)
     assert "whole cores" in doc
     # Never the repr of a missing value (the prose itself contains "None of").

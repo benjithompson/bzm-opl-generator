@@ -15,11 +15,10 @@ import subprocess
 import textwrap
 import urllib.parse
 
-from . import api, kube, livetest, markers, triage as triage_mod
+from . import api, bundle_options, kube, livetest, markers, triage as triage_mod
 from .bundle_names import CONFIGMAP_NAME, SECRET_NAME
-from .bundle_options import DEFAULT_OPTIONS, engine_size
 from .ca_trust import CA_MOUNT_PATH
-from .footprint import PUBLIC_REGISTRY
+from .footprint import ENGINE_MIN_CPU_MILLI, ENGINE_MIN_MEM_MB, PUBLIC_REGISTRY
 from .quantity import format_cpu, format_memory, parse_cpu, parse_memory
 from .verdict import FAIL, PASS, WARN
 
@@ -47,9 +46,6 @@ STAGE_TITLES = {
     STAGE_ENGINE: "one real engine run",
 }
 
-# Crane's container in both formats; the Deployment's own name can differ
-# under Helm's fullnameOverride.
-CRANE_CONTAINER_PREFIX = "bzm-crane-"
 TERMINAL = ("ENDED", "ABORTED", "FAILED")
 
 DEFAULT_ENGINE_TIMEOUT = 420
@@ -121,18 +117,31 @@ def ca_certificates_in_pod(cli, namespace, pod, path):
     return None, why or "no answer from the pod"
 
 
+# `env` is the literal `value` of each env entry on crane's container, None
+# where no crane Deployment was read; `env_refs` maps each variable set by a
+# secretKeyRef to its (Secret, key); `ref_keys` maps each such Secret to its
+# key names ({} NotFound, None unread).
 Cluster = collections.namedtuple(
     "Cluster", "deployments pods deployment configmap_name configmap secret_name "
-               "secret_keys ca_name ca_configmap ca_in_pod unread")
+               "secret_keys ca_name ca_configmap ca_in_pod unread env env_refs "
+               "ref_keys", defaults=(None, None, None))
+
+
+def _labels(deployment):
+    """The Deployment's labels with its pod template's over them."""
+    meta = (deployment.get("metadata") or {}).get("labels") or {}
+    tmpl = (((deployment.get("spec") or {}).get("template") or {})
+            .get("metadata") or {}).get("labels") or {}
+    return {**meta, **tmpl}
 
 
 def is_crane_deployment(d):
-    labels = (d.get("metadata") or {}).get("labels") or {}
-    containers = (((d.get("spec") or {}).get("template") or {}).get("spec")
-                  or {}).get("containers") or []
-    return (labels.get(triage_mod.CRANE_LABEL[0]) == triage_mod.CRANE_LABEL[1]
-            or any((c.get("name") or "").startswith(CRANE_CONTAINER_PREFIX)
-                   for c in containers))
+    if triage_mod.ENGINE_NAME.match((d.get("metadata") or {}).get("name") or ""):
+        return False
+    labels = _labels(d)
+    return (triage_mod.crane_labelled(labels) or bool(labels.get("ship_id"))
+            or any(triage_mod.is_crane_container(c.get("name"))
+                   for c in _pod_spec(d).get("containers") or []))
 
 
 def _pod_spec(deployment):
@@ -141,13 +150,13 @@ def _pod_spec(deployment):
 
 def _crane_container(deployment):
     containers = _pod_spec(deployment).get("containers") or []
-    named = [c for c in containers
-             if (c.get("name") or "").startswith(CRANE_CONTAINER_PREFIX)]
+    named = [c for c in containers if triage_mod.is_crane_container(c.get("name"))]
     return (named or containers or [{}])[0]
 
 
 def env_sources(deployment):
-    """(ConfigMap name, Secret name or None) crane's envFrom names."""
+    """(ConfigMap name, Secret name): what crane's envFrom names, each None
+    where it names none."""
     cm, secret = None, None
     for src in _crane_container(deployment).get("envFrom") or []:
         if "configMapRef" in src and cm is None:
@@ -157,10 +166,62 @@ def env_sources(deployment):
     return cm, secret
 
 
-def ca_volume(deployment):
-    """The ConfigMap mounted at the CA path in crane, or None."""
+def inline_env(deployment):
+    """(literal values, secret references) of crane's env entries: {name:
+    value} and {name: (Secret, key)}. Other valueFrom sources are left out."""
+    values, refs = {}, {}
+    for e in _crane_container(deployment).get("env") or []:
+        name = e.get("name")
+        ref = (e.get("valueFrom") or {}).get("secretKeyRef")
+        if not name:
+            continue
+        if ref:
+            refs[name] = (ref.get("name"), ref.get("key"))
+        elif "valueFrom" not in e:
+            values[name] = str(e.get("value") if e.get("value") is not None else "")
+    return values, refs
+
+
+def variables(cluster):
+    """The variables crane runs with: the ConfigMap's data, with the
+    container's env over it, as Kubernetes merges them. A variable a Secret
+    supplies is left out, since its value is never read. None where the
+    ConfigMap crane names, or the Deployment, could not be read."""
+    if cluster.configmap_name and cluster.configmap is None:
+        return None
+    if not cluster.configmap_name and cluster.env is None:
+        return None
+    data = dict((cluster.configmap or {}).get("data") or {})
+    for name in cluster.env_refs or {}:
+        data.pop(name, None)
+    data.update(cluster.env or {})
+    return data
+
+
+DEPLOYMENT_ENV = "the crane Deployment's env"
+
+
+def variables_source(cluster, key=None):
+    """Where crane's variables, or the variable `key`, are set."""
+    if key and key in (cluster.env or {}):
+        return DEPLOYMENT_ENV
+    cm = f"the ConfigMap {cluster.configmap_name}" if cluster.configmap_name else None
+    if key or not cluster.env:
+        return cm or DEPLOYMENT_ENV
+    return f"{cm} and {DEPLOYMENT_ENV}" if cm else DEPLOYMENT_ENV
+
+
+def _readers(source):
+    """Who may read a value set in `source`."""
+    return "Deployments" if source == DEPLOYMENT_ENV else "ConfigMaps"
+
+
+def ca_volume(deployment, path=None):
+    """The ConfigMap mounted at the CA path in crane (the directory of `path`,
+    else CA_MOUNT_PATH), or None."""
+    where = path.rsplit("/", 1)[0] if path and "/" in path else CA_MOUNT_PATH
     mounts = {m.get("name") for m in _crane_container(deployment).get("volumeMounts") or []
-              if (m.get("mountPath") or "").startswith(CA_MOUNT_PATH)}
+              if (m.get("mountPath") or "").startswith((where, CA_MOUNT_PATH))}
     for v in _pod_spec(deployment).get("volumes") or []:
         if v.get("name") in mounts and v.get("configMap"):
             return v["configMap"].get("name")
@@ -172,9 +233,8 @@ def pick_deployment(deployments, ship_id=None):
     cranes = [d for d in deployments or [] if is_crane_deployment(d)]
     if ship_id:
         for d in cranes:
-            labels = (d.get("metadata") or {}).get("labels") or {}
-            if (labels.get("ship_id") == ship_id or _crane_container(d).get("name")
-                    == f"{CRANE_CONTAINER_PREFIX}{ship_id}"):
+            if (_labels(d).get("ship_id") == ship_id or _crane_container(d).get("name")
+                    == f"{triage_mod.CRANE_CONTAINER_PREFIX}{ship_id}"):
                 return d
     return cranes[0] if cranes else None
 
@@ -188,6 +248,11 @@ def crane_pods(pods, deployment):
                 if all(((p.get("metadata") or {}).get("labels") or {}).get(k) == v
                        for k, v in want.items())]
     return [p for p in pods or [] if triage_mod.pod_role(p) == "crane"]
+
+
+def _secret_section(cluster, secret):
+    """The `unread` key a Secret's key-name read is kept under."""
+    return "secret" if secret == cluster.secret_name else f"secret {secret}"
 
 
 def read_cluster(cli, namespace, ship_id=None):
@@ -205,38 +270,53 @@ def read_cluster(cli, namespace, ship_id=None):
         pods = pods.get("items", [])
 
     deployment = pick_deployment(deployments, ship_id)
-    cm_name, secret_name = env_sources(deployment) if deployment else (None, None)
-    # Unread Deployment: the ConfigMap and Secret are still read by the
-    # bundle's names.
-    cm_name = cm_name or CONFIGMAP_NAME
-    if deployments is None:
-        secret_name = SECRET_NAME
-    configmap, why = _get(cli, namespace, "configmap", cm_name)
-    if configmap is None:
-        unread["configmap"] = why
+    if deployment:
+        cm_name, secret_name = env_sources(deployment)
+        env, refs = inline_env(deployment)
+    else:
+        # No crane Deployment read: the ConfigMap, and the Secret where the
+        # Deployment is unread, are read by the bundle's names.
+        cm_name = CONFIGMAP_NAME
+        secret_name = SECRET_NAME if deployments is None else None
+        env, refs = None, {}
+    configmap = None
+    if cm_name:
+        configmap, why = _get(cli, namespace, "configmap", cm_name)
+        if configmap is None:
+            unread["configmap"] = why
     keys = None
     if secret_name:
         keys, why = secret_keys(cli, namespace, secret_name)
         if keys is None:
             unread["secret"] = why
-    ca_name = ca_volume(deployment) if deployment else None
+    ref_keys = {}
+    for secret in sorted({s for s, _ in refs.values() if s}):
+        if secret == secret_name:
+            ref_keys[secret] = keys
+            continue
+        ref_keys[secret], why = secret_keys(cli, namespace, secret)
+        if ref_keys[secret] is None:
+            unread[f"secret {secret}"] = why
+    cluster = Cluster(deployments, pods, deployment, cm_name, configmap, secret_name,
+                      keys, None, None, None, unread, env, refs, ref_keys)
+
+    ca_path = (variables(cluster) or {}).get("REQUESTS_CA_BUNDLE")
+    ca_name = ca_volume(deployment, ca_path) if deployment else None
     ca_cm = None
     if ca_name:
         ca_cm, why = _get(cli, namespace, "configmap", ca_name)
         if ca_cm is None:
             unread["ca configmap"] = why
-    data = (configmap or {}).get("data") or {}
     in_pod = None
     running = [p for p in crane_pods(pods, deployment)
                if (p.get("status") or {}).get("phase") == "Running"]
-    if data.get("REQUESTS_CA_BUNDLE") and running:
+    if ca_path and running:
         count, why = ca_certificates_in_pod(
-            cli, namespace, running[0]["metadata"]["name"], data["REQUESTS_CA_BUNDLE"])
+            cli, namespace, running[0]["metadata"]["name"], ca_path)
         in_pod = count
         if count is None:
             unread["ca in pod"] = why
-    return Cluster(deployments, pods, deployment, cm_name, configmap, secret_name,
-                   keys, ca_name, ca_cm, in_pod, unread)
+    return cluster._replace(ca_name=ca_name, ca_configmap=ca_cm, ca_in_pod=in_pod)
 
 
 # -- stage 1: the agent in the cluster ----------------------------------------------
@@ -326,20 +406,73 @@ def pod_check(cluster):
 
 
 def configmap_check(cluster):
+    if not cluster.configmap_name:
+        if cluster.env is None:
+            return check("configmap", SKIP, "there is no crane Deployment to read")
+        count = len(cluster.env) + len(cluster.env_refs or {})
+        return check("configmap", PASS,
+                     f"{cluster.deployment['metadata']['name']} sets {count} "
+                     f"variables inline and names no ConfigMap")
     if cluster.configmap is None:
         return _unread("configmap", cluster, "configmap",
                        f"The ConfigMap {cluster.configmap_name}")
     if not cluster.configmap:
         return check("configmap", FAIL,
                      f"the ConfigMap {cluster.configmap_name} is not in the namespace",
-                     "Apply the bundle's ConfigMap. Crane reads its whole "
-                     "configuration from it and does not start without it.")
+                     "Apply the bundle's ConfigMap. Crane reads its configuration "
+                     "from it and does not start without it.")
     data = cluster.configmap.get("data") or {}
+    inline = (f", and the Deployment sets {len(cluster.env)} more inline"
+              if cluster.env else "")
     return check("configmap", PASS,
-                 f"{cluster.configmap_name} holds {len(data)} variables")
+                 f"{cluster.configmap_name} holds {len(data)} variables{inline}")
+
+
+def _secret_ref_check(cluster):
+    """FAIL or UNREAD for an env entry whose Secret or key is missing or
+    unread; None where every one is present."""
+    for var, (secret, key) in sorted((cluster.env_refs or {}).items()):
+        keys = (cluster.ref_keys or {}).get(secret)
+        if keys is None:
+            return _unread("credential", cluster, _secret_section(cluster, secret),
+                           f"The Secret {secret} (key names only)")
+        if keys == {}:
+            return check("credential", FAIL,
+                         f"the Secret {secret}, which crane reads {var} from, is "
+                         f"not in the namespace",
+                         "Create the Secret before crane starts. Crane cannot "
+                         "start without it (CreateContainerConfigError).")
+        if key not in keys:
+            return check("credential", FAIL,
+                         f"the Secret {secret} holds no key {key}, which crane "
+                         f"reads as {var} (keys: {', '.join(keys) or 'none'})",
+                         "Add the key to the Secret, or regenerate the bundle "
+                         "and apply it.")
+    return None
 
 
 def credential_check(cluster):
+    refs = cluster.env_refs or {}
+    failed = _secret_ref_check(cluster)
+    if failed:
+        return failed
+    if "AUTH_TOKEN" in refs:
+        secret, key = refs["AUTH_TOKEN"]
+        return check("credential", PASS,
+                     f"crane reads AUTH_TOKEN from the key {key} of the Secret "
+                     f"{secret} (its value is not read)")
+    inline = (cluster.env or {}).get("AUTH_TOKEN")
+    if inline is not None:
+        if not inline or markers.is_placeholder(inline):
+            return check("credential", FAIL,
+                         "no AUTH_TOKEN reaches crane: the Deployment's env holds "
+                         + ("a marker" if inline else "an empty value"),
+                         "Regenerate the bundle with the agent's token and apply it.")
+        return check("credential", WARN,
+                     "AUTH_TOKEN is written in plain text in the crane "
+                     "Deployment's env, where anyone who may read Deployments "
+                     "can read it",
+                     "Regenerate with use_secret on, which moves it to a Secret.")
     data = (cluster.configmap or {}).get("data") or {}
     # With the Deployment unread, the Secret was read by the bundle's name and
     # may not be the one crane references.
@@ -367,16 +500,17 @@ def credential_check(cluster):
         return check("credential", PASS,
                      f"the Secret {cluster.secret_name} holds AUTH_TOKEN "
                      f"(its value is not read)")
-    if cluster.configmap is None:
+    if cluster.configmap_name and cluster.configmap is None:
         return _unread("credential", cluster, "configmap", "The ConfigMap")
     token = data.get("AUTH_TOKEN")
     if guessed and not token:
         return _unread("credential", cluster, "deployments",
                        "The Deployment, which names the Secret crane reads,")
     if not token or markers.is_placeholder(token):
+        where = "the ConfigMap holds" if cluster.configmap_name else "its env holds"
         return check("credential", FAIL,
                      "no AUTH_TOKEN reaches crane: no Secret is referenced and "
-                     "the ConfigMap holds " + ("a marker" if token else "none"),
+                     f"{where} " + ("a marker" if token else "none"),
                      "Regenerate the bundle with the agent's token and apply it.")
     return check("credential", WARN,
                  "AUTH_TOKEN is in the ConfigMap, where anyone who may read "
@@ -387,12 +521,17 @@ def credential_check(cluster):
 def resolve_ids(cluster, harbor_id=None, ship_id=None):
     """(harbor, ship, check). The deployed ids win: they name the agent that
     runs in the namespace, and a given id that differs is a FAIL."""
-    data = (cluster.configmap or {}).get("data") or {}
-    labels = ((cluster.deployment or {}).get("metadata") or {}).get("labels") or {}
-    got = {"location": data.get("HARBOR_ID") or labels.get("harbor_id"),
-           "agent": data.get("SHIP_ID") or labels.get("ship_id")}
+    data = variables(cluster) or {}
+    labels = _labels(cluster.deployment or {})
+    found = {}
+    for what, var, label in (("location", "HARBOR_ID", "harbor_id"),
+                             ("agent", "SHIP_ID", "ship_id")):
+        if data.get(var):
+            found[what] = (data[var], variables_source(cluster, var))
+        elif labels.get(label):
+            found[what] = (labels[label], "the Deployment's labels")
+    got = {k: (found.get(k) or (None,))[0] for k in ("location", "agent")}
     given = {"location": harbor_id, "agent": ship_id}
-    where = "the ConfigMap" if data.get("HARBOR_ID") else "the Deployment's labels"
     marked = [v for v in got.values() if v and markers.is_placeholder(v)]
     if marked:
         return (harbor_id, ship_id, check(
@@ -414,9 +553,15 @@ def resolve_ids(cluster, harbor_id=None, ship_id=None):
         return (harbor, ship, check(
             "agent-ids", UNREAD, "the location and agent ids could not be read "
             "from the cluster", "Pass --harbor-id and --ship-id."))
-    source = where if got["location"] and got["agent"] else "the command line"
+    sources = sorted({src for _, src in found.values()})
+    source = (" and ".join(sources) if len(found) == 2 else "the command line")
+    secrets = sorted({secret for var, (secret, _) in (cluster.env_refs or {}).items()
+                      if var in ("HARBOR_ID", "SHIP_ID")})
+    also = (f"; crane reads them from the Secret {', '.join(secrets)}, whose "
+            f"values are not read" if secrets else "")
     return harbor, ship, check("agent-ids", PASS,
-                               f"location {harbor}, agent {ship}, read from {source}")
+                               f"location {harbor}, agent {ship}, read from "
+                               f"{source}{also}")
 
 
 def cluster_checks(cluster, namespace, id_check):
@@ -489,18 +634,22 @@ def location_check(facts, error=None):
 
 # -- stage 3: the configuration crane runs with -------------------------------------
 
-def _cm_or_skip(name, cluster):
-    if cluster.configmap is None:
-        return _unread(name, cluster, "configmap", "The ConfigMap")
-    if not cluster.configmap:
-        return check(name, SKIP, "there is no ConfigMap to read")
-    return None
+def _variables_or_skip(name, cluster):
+    """(variables, None) to judge, or (None, the check to report instead)."""
+    if cluster.configmap_name and cluster.configmap is None:
+        return None, _unread(name, cluster, "configmap", "The ConfigMap")
+    if cluster.configmap_name and not cluster.configmap:
+        return None, check(name, SKIP, "there is no ConfigMap to read")
+    data = variables(cluster)
+    if data is None:
+        return None, check(name, SKIP, "there is no crane Deployment to read")
+    return data, None
 
 
 def engine_size_of(data):
-    """(cpu millicores, memory bytes) the ConfigMap limits engines to, and the
-    requests it sets, as {limits, requests}; a value None where absent. Raises
-    ValueError for a value that is not a quantity."""
+    """(cpu millicores, memory bytes) crane's variables limit engines to, and
+    the requests they set, as {limits, requests}; a value None where absent.
+    Raises ValueError for a value that is not a quantity."""
     def cpu(k):
         return parse_cpu(data[k]) if data.get(k) else None
 
@@ -519,17 +668,23 @@ def _size(cpu, mem):
     return f"{format_cpu(cpu)} CPU / {format_memory(mem)}"
 
 
+ENGINE_FLOOR = (f"BlazeMeter needs {format_cpu(ENGINE_MIN_CPU_MILLI)} CPU and "
+                f"{format_memory(ENGINE_MIN_MEM_MB * 1024 ** 2)} of memory per engine")
+
 SIZING_FIX = ("Regenerate the bundle with this version and apply it: it writes "
               "KUBERNETES_RESOURCES_DEFAULT_CPU and _MEM equal to the engine "
               "limits, so every engine is Guaranteed and the scheduler places it "
               "by what it uses.")
 
 
+def _below_floor(cpu, mem):
+    return cpu < ENGINE_MIN_CPU_MILLI or mem < ENGINE_MIN_MEM_MB * 1024 ** 2
+
+
 def engine_sizing_check(cluster):
-    skip = _cm_or_skip("engine-sizing", cluster)
+    data, skip = _variables_or_skip("engine-sizing", cluster)
     if skip:
         return skip
-    data = cluster.configmap.get("data") or {}
     try:
         size = engine_size_of(data)
     except ValueError as e:
@@ -547,8 +702,15 @@ def engine_sizing_check(cluster):
         if lcpu is None or lmem is None:
             costs.append("without limits an engine may use the whole node")
         return check("engine-sizing", FAIL,
-                     f"the ConfigMap does not set {', '.join(absent)}: "
+                     f"{variables_source(cluster)} does not set {', '.join(absent)}: "
                      f"{', and '.join(costs)}", SIZING_FIX)
+    if _below_floor(lcpu, lmem) or _below_floor(rcpu, rmem):
+        return check("engine-sizing", FAIL,
+                     f"engines request {_size(rcpu, rmem)} and are limited to "
+                     f"{_size(lcpu, lmem)}, below the minimum: {ENGINE_FLOOR}",
+                     "Regenerate the bundle with engine_cpu_limit and "
+                     "engine_mem_limit unset, or at the minimum or above, and "
+                     "apply it.")
     if (lcpu, lmem) != (rcpu, rmem):
         return check("engine-sizing", FAIL,
                      f"engines request {_size(rcpu, rmem)} but are limited to "
@@ -559,9 +721,10 @@ def engine_sizing_check(cluster):
 
 
 def engine_override_check(cluster, facts, error=None):
-    """The location's overrideCPU/overrideMemory replace the ConfigMap's
-    requests, so where set they must equal the limits."""
-    skip = _cm_or_skip("engine-overrides", cluster)
+    """The location's overrideCPU/overrideMemory replace the bundle's requests
+    unless KUBERNETES_RESOURCES_ALLOCATION_MODE is LIMITS, so where they reach
+    the engines they must equal the limits."""
+    data, skip = _variables_or_skip("engine-overrides", cluster)
     if skip:
         return skip
     if error is not None:
@@ -572,12 +735,30 @@ def engine_override_check(cluster, facts, error=None):
     cpu, mem = facts.get("override_cpu"), facts.get("override_memory")
     if not cpu and not mem:
         return check("engine-overrides", PASS,
-                     "the location sets no engine overrides, so the ConfigMap's "
+                     "the location sets no engine overrides, so the bundle's "
                      "requests apply")
     try:
-        lcpu, lmem = engine_size_of(cluster.configmap.get("data") or {})["limits"]
+        lcpu, lmem = engine_size_of(data)["limits"]
     except ValueError:
-        return check("engine-overrides", SKIP, "the ConfigMap's limits are not quantities")
+        return check("engine-overrides", SKIP, "the engine limits are not quantities")
+    mode = (data.get("KUBERNETES_RESOURCES_ALLOCATION_MODE") or "").upper()
+    if mode == "LIMITS" and lcpu is not None and lmem is not None:
+        return check("engine-overrides", PASS,
+                     f"the location sets overrides (CPU {cpu}, memory {mem} MB), "
+                     f"but KUBERNETES_RESOURCES_ALLOCATION_MODE is LIMITS, so "
+                     f"they do not reach the engines")
+    fix = ("Clear overrideCPU and overrideMemory on the location in BlazeMeter, "
+           "or set them to the engine limits. A manifests bundle sets "
+           "KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS, which stops the "
+           "location's overrides from reaching the engines.")
+    low = bundle_options.location_override_below_floor(facts)
+    if low:
+        return check("engine-overrides", FAIL,
+                     "the location's "
+                     + " and ".join(f"{k} {v}" for k, v in low)
+                     + " become the engine requests, as KUBERNETES_RESOURCES_"
+                     "ALLOCATION_MODE is not LIMITS. That is below the minimum: "
+                     + ENGINE_FLOOR, fix)
     off = []
     if cpu and lcpu is not None and int(round(float(cpu) * 1000)) != lcpu:
         off.append(f"overrideCPU {cpu} against a CPU limit of {format_cpu(lcpu)}")
@@ -587,18 +768,15 @@ def engine_override_check(cluster, facts, error=None):
     if off:
         return check("engine-overrides", FAIL,
                      "the location's engine overrides replace the requests and do "
-                     "not equal the limits: " + "; ".join(off),
-                     "Clear overrideCPU and overrideMemory on the location in "
-                     "BlazeMeter, or set them to the engine limits.")
+                     "not equal the limits: " + "; ".join(off), fix)
     return check("engine-overrides", PASS,
                  f"the location's overrides (CPU {cpu}, memory {mem} MB) equal the limits")
 
 
 def ca_check(cluster):
-    skip = _cm_or_skip("ca-trust", cluster)
+    data, skip = _variables_or_skip("ca-trust", cluster)
     if skip:
         return skip
-    data = cluster.configmap.get("data") or {}
     path = data.get("REQUESTS_CA_BUNDLE")
     if not path:
         return check("ca-trust", PASS,
@@ -608,9 +786,10 @@ def ca_check(cluster):
     fix = ("Regenerate with one CA trust option (ca_bundle, ca_bundle_slot, "
            "ca_existing_configmap or ca_openshift_inject) and apply the bundle.")
     if cluster.deployment is not None and not cluster.ca_name:
+        where = path.rsplit("/", 1)[0] if "/" in path else CA_MOUNT_PATH
         return check("ca-trust", FAIL,
                      f"REQUESTS_CA_BUNDLE names {path}, but crane mounts no "
-                     f"ConfigMap at {CA_MOUNT_PATH}", fix)
+                     f"ConfigMap at {where}", fix)
     engines = data.get("KUBERNETES_CA_BUNDLE_MOUNT") or ""
     if f"={key}" not in engines:
         return check("ca-trust", FAIL,
@@ -654,39 +833,48 @@ def _proxy_host(url):
         return "an unparseable URL"
 
 
+def _proxy_secret(cluster):
+    """The Secret that sets crane's proxy, or None."""
+    for k in ("HTTPS_PROXY", "HTTP_PROXY"):
+        if k in (cluster.env_refs or {}):
+            return cluster.env_refs[k][0]
+    if any(k in (cluster.secret_keys or []) for k in ("HTTPS_PROXY", "HTTP_PROXY")):
+        return cluster.secret_name
+    return None
+
+
 def configured_proxy(cluster):
-    """The proxy crane runs with, without credentials: its address from the
-    ConfigMap, "set in the Secret <name>", or None for none or unread."""
-    data = (cluster.configmap or {}).get("data") or {}
+    """The proxy crane runs with, without credentials: its address from
+    crane's variables, "set in the Secret <name>", or None for none or
+    unread."""
+    data = variables(cluster) or {}
     hosts = sorted({_proxy_host(data[k]) for k in ("HTTPS_PROXY", "HTTP_PROXY")
                     if data.get(k)})
     if hosts:
         return ", ".join(hosts)
-    if any(k in (cluster.secret_keys or []) for k in ("HTTPS_PROXY", "HTTP_PROXY")):
-        return f"set in the Secret {cluster.secret_name}"
-    return None
+    secret = _proxy_secret(cluster)
+    return f"set in the Secret {secret}" if secret else None
 
 
 def proxy_check(cluster):
-    skip = _cm_or_skip("proxy", cluster)
+    data, skip = _variables_or_skip("proxy", cluster)
     if skip:
         return skip
-    data = cluster.configmap.get("data") or {}
-    in_secret = [k for k in ("HTTP_PROXY", "HTTPS_PROXY")
-                 if k in (cluster.secret_keys or [])]
-    in_cm = [k for k in ("HTTP_PROXY", "HTTPS_PROXY") if data.get(k)]
-    if not in_secret and not in_cm:
+    secret = _proxy_secret(cluster)
+    in_vars = [k for k in ("HTTP_PROXY", "HTTPS_PROXY") if data.get(k)]
+    if not secret and not in_vars:
         return check("proxy", PASS, "no proxy is configured: crane and engines "
                      "reach BlazeMeter directly")
     leaked = livetest.proxy_credentials_in(data)
     if leaked:
+        where = variables_source(cluster, leaked[0])
         return check("proxy", WARN,
-                     f"{', '.join(leaked)} carry credentials in the ConfigMap, "
-                     f"where anyone who may read ConfigMaps can read them",
+                     f"{', '.join(leaked)} carry credentials in {where}, where "
+                     f"anyone who may read {_readers(where)} can read them",
                      "Regenerate with use_secret on, which moves them to a Secret.")
     no_proxy = data.get("NO_PROXY") or ""
-    hosts = ", ".join(sorted({_proxy_host(data[k]) for k in in_cm})) or \
-        f"set in the Secret {cluster.secret_name}"
+    hosts = (", ".join(sorted({_proxy_host(data[k]) for k in in_vars}))
+             or f"set in the Secret {secret}")
     if "kubernetes.default" not in no_proxy:
         return check("proxy", WARN,
                      f"proxy {hosts}; NO_PROXY ({no_proxy or 'unset'}) does not "
@@ -698,10 +886,9 @@ def proxy_check(cluster):
 
 
 def registry_check(cluster, facts, error=None):
-    skip = _cm_or_skip("registry", cluster)
+    data, skip = _variables_or_skip("registry", cluster)
     if skip:
         return skip
-    data = cluster.configmap.get("data") or {}
     reg = data.get("DOCKER_REGISTRY")
     auto = (data.get("AUTO_KUBERNETES_UPDATE") or "").lower() == "true"
     if not reg or reg == PUBLIC_REGISTRY:
@@ -777,12 +964,12 @@ def test_target(test, harbor_id):
 
 
 def deployed_options(data, cluster):
-    """The options the deployed ConfigMap implies, as far as livetest's engine
-    checks read them."""
+    """The options crane's deployed variables imply, as far as livetest's
+    engine checks read them."""
     reg = data.get("DOCKER_REGISTRY")
-    proxied = any(data.get(k) or k in (cluster.secret_keys or [])
-                  for k in ("HTTP_PROXY", "HTTPS_PROXY"))
-    return {**DEFAULT_OPTIONS,
+    proxied = (any(data.get(k) for k in ("HTTP_PROXY", "HTTPS_PROXY"))
+               or _proxy_secret(cluster) is not None)
+    return {**bundle_options.DEFAULT_OPTIONS,
             "engine_cpu_limit": data.get("KUBERNETES_RESOURCES_LIMITS_CPU"),
             "engine_mem_limit": data.get("KUBERNETES_RESOURCES_LIMITS_MEMORY"),
             "private_registry": reg if reg and reg != PUBLIC_REGISTRY else None,
@@ -792,25 +979,26 @@ def deployed_options(data, cluster):
 
 
 def engine_pod_checks(pod, data, cluster):
-    """What the engine was given: its limits against the ConfigMap, its QoS
-    class, its image and trust, and its heap against its limit."""
+    """What the engine was given: its limits against crane's variables, its
+    QoS class, its image and trust, and its heap against its limit."""
     opts = deployed_options(data, cluster)
     name = pod["metadata"]["name"]
+    source = variables_source(cluster, "KUBERNETES_RESOURCES_LIMITS_CPU")
     out = []
     if data.get("KUBERNETES_RESOURCES_LIMITS_CPU") and data.get("KUBERNETES_RESOURCES_LIMITS_MEMORY"):
         try:
             fails = livetest.assert_engine_size(pod, opts)
-            want = _size(*engine_size(opts))
+            want = _size(*bundle_options.engine_size(opts))
         except ValueError as e:
             fails, want = [str(e)], None
         out.append(check("engine-size", FAIL, "; ".join(fails),
-                         "Crane reads the limits from the ConfigMap when it "
-                         "starts. Restart crane after changing it.")
+                         f"Crane reads the limits from {source} when it "
+                         f"starts. Restart crane after changing them.")
                    if fails else
                    check("engine-size", PASS,
-                         f"{name} is limited to {want}, as the ConfigMap says"))
+                         f"{name} is limited to {want}, as {source} says"))
     else:
-        out.append(check("engine-size", SKIP, "the ConfigMap names no engine limits"))
+        out.append(check("engine-size", SKIP, f"{source} names no engine limits"))
     qos = (pod.get("status") or {}).get("qosClass")
     if not qos:
         out.append(check("engine-qos", UNREAD, f"{name} reports no QoS class yet"))
@@ -913,7 +1101,7 @@ def engine_run(client, cli, namespace, test_id, harbor_id, cluster, blocked=None
     if blocked:
         return out + [check("engine-run", SKIP, f"not started: {blocked}",
                             "Fix the failures above, then run this again.")]
-    data = (cluster.configmap or {}).get("data") or {}
+    data = variables(cluster) or {}
     notify(run_plan(test, test_id, harbor_id, namespace, others,
                     engine_timeout, run_timeout))
     try:

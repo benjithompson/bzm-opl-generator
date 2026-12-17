@@ -746,11 +746,12 @@ def test_bundle_check_refuses_a_yaml_this_generator_does_not_emit(tmp_path):
 
 
 def test_every_yaml_this_generator_emits_is_one_the_rig_expects():
-    """Every *.yaml any helm_parity case emits is in emitted_yaml_files(), so
-    no good bundle is refused."""
+    """Every *.yaml the manifests format emits for any helm_parity option set
+    is in emitted_yaml_files(), so no good bundle is refused."""
     import helm_parity                                  # no helm binary needed
     for name, extra in helm_parity.CASES.items():
-        files = gen.generate(FACTS, {**helm_parity.COMMON, **extra})
+        files = gen.generate(FACTS, {**helm_parity.COMMON, **extra,
+                                     "output_format": "manifests"})
         unknown = [f for f in files if f.endswith(".yaml")
                    and f not in bundle_check.emitted_yaml_files()]
         assert not unknown, f"case {name} emits {unknown}"

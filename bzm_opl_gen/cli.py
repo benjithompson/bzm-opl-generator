@@ -331,7 +331,7 @@ def cmd_sv_expose(a):
     """Emit a working Service+Ingress per deployed virtual service.
 
     Run after the virtual services are deployed: the mocks are read off the
-    running pods, which carry the identity crane actually used."""
+    running pods, which carry the identity crane used."""
     opts = gen_mod.load_profile(a.manifests) if a.manifests else {}
     for key in ("sv_subdomain", "sv_tls_secret", "namespace"):
         v = getattr(a, key, None)
@@ -1282,9 +1282,9 @@ def main():
     sm.add_argument("-n", "--namespace", required=True,
                     help="the namespace the agent was deployed to")
     sm.add_argument("--harbor-id", help="the location id (default: read from "
-                                        "the deployed ConfigMap)")
+                                        "the deployed agent)")
     sm.add_argument("--ship-id", help="the agent id (default: read from the "
-                                      "deployed ConfigMap)")
+                                      "deployed agent)")
     sm.add_argument("--run-test", metavar="TEST_ID",
                     help="also START this test, a real run in your account, and "
                          "check the engine crane creates for it. The test must "
@@ -1415,11 +1415,13 @@ def main():
                         "then check the engine's image, CA mount and proxy env. "
                         "The test's locations are repointed at the private "
                         "location and restored afterwards")
-    t.add_argument("--engine-cpu", default="1",
-                   help="engine CPU limit while running --run-test (default 1; "
-                        "the documented 2 CPU / 8Gi will not schedule on a laptop)")
-    t.add_argument("--engine-mem", default="4Gi",
-                   help="engine memory limit while running --run-test (default 4Gi)")
+    t.add_argument("--engine-cpu", default="2",
+                   help="engine CPU while running --run-test (default and "
+                        "minimum 2). Needs a node with 2 free CPUs: use "
+                        "--cluster kind on a laptop")
+    t.add_argument("--engine-mem", default="8Gi",
+                   help="engine memory while running --run-test (default and "
+                        "minimum 8Gi)")
     t.add_argument("--contain-egress", action="store_true",
                    help="with --local-proxy: start minikube with calico and apply "
                         "a default-deny egress NetworkPolicy (DNS + apiserver + "

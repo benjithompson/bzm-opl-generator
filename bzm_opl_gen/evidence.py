@@ -6,7 +6,7 @@ section as one nobody could read, so a section renamed in one place alone
 would silently read as "could not read" -- hence one table.
 `tests/test_cluster_evidence.py` holds the shell script to DOCUMENT.
 
-This is the shape of the *file*; the cluster mapping `doctor` normalises it
+This is the shape of the file; the cluster mapping `doctor` normalises it
 into is a separate contract (`doctor.reads`). Imports nothing.
 """
 
@@ -16,7 +16,7 @@ SCRIPT = "scripts/bzm-cluster-evidence.sh"
 
 class UnknownSection(LookupError):
     """A reader named a path this document does not define -- a code error,
-    unlike a *file* that lacks the path (read as "nobody answered")."""
+    unlike a file that lacks the path (read as "nobody answered")."""
 
 
 # -- the top level -----------------------------------------------------------

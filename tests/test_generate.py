@@ -384,8 +384,16 @@ def test_nodepool_recipe_only_when_the_pools_differ():
     # pool this bundle selects rather than a worked example of a different one.
     assert "pool=bzm-engines" in md
     assert "bzm.io/engines=true:NoSchedule" in md
-    # Requests equal to limits, the override that replaces them, and maxPods.
+    # Requests equal to limits, pinned against the overrides, and maxPods.
     assert "requests equal to its limits" in md and "overrideCPU" in md
+    assert "KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS" in md
+    # The helm-crane chart cannot pin them, so its recipe says the overrides win.
+    helm_md = gen.generate(FACTS, {"namespace": "ns1", "output_format": "helm",
+                                   "node_selector": CRANE_POOL,
+                                   "engine_node_selector": ENGINE_POOL,
+                                   "engine_tolerations": ENGINE_TOL})[bundle_names.NODEPOOLS_FILE]
+    assert "those replace the requests" in helm_md
+    assert "ALLOCATION_MODE" not in helm_md
     assert "maxPods" in md
     for flavour in ("GKE", "EKS", "AKS", "OpenShift", "kubeadm"):
         assert flavour in md
@@ -581,18 +589,17 @@ def test_no_create_command_where_the_bundle_makes_its_own_configmap(opts):
     assert "create configmap" not in files["README.md"]
 
 
-def test_the_create_command_is_in_the_helm_bundle_too():
-    """The helm README prints the same create command."""
-    files = gen.generate(FACTS, {"namespace": "ns1", "output_format": "helm",
-                                 "ca_existing_configmap": "corp-trust"})
-    assert "create configmap corp-trust" in files["README.md"]
+def test_the_helm_bundle_refuses_an_existing_ca_configmap():
+    """The helm-crane chart builds its CA ConfigMap from a file in the chart,
+    so the helm format refuses a ConfigMap that exists already, naming it."""
+    with pytest.raises(ValueError, match="ca_existing_configmap"):
+        gen.generate(FACTS, {"namespace": "ns1", "output_format": "helm",
+                             "ca_existing_configmap": "corp-trust"})
 
 
-@pytest.mark.parametrize("fmt", ["manifests", "helm"])
-def test_a_cluster_bundle_makes_the_namespace_before_it_puts_a_configmap_in_it(fmt):
-    """The namespace is created before the trust-bundle ConfigMap, in both
-    formats."""
-    readme = gen.generate(FACTS, {"namespace": "ns1", "output_format": fmt,
+def test_a_cluster_bundle_makes_the_namespace_before_it_puts_a_configmap_in_it():
+    """The namespace is created before the trust-bundle ConfigMap."""
+    readme = gen.generate(FACTS, {"namespace": "ns1", "output_format": "manifests",
                                   "openshift_cluster": False,
                                   "ca_existing_configmap": "corp-trust"})["README.md"]
     assert "kubectl create namespace ns1" in readme
@@ -723,12 +730,14 @@ def test_limits_env_is_always_carried_defaults_included():
 
 def test_engine_limits_derive_from_the_location():
     """Engine limits default to the location's overrideCPU/overrideMemory
-    (MB read as Mi)."""
-    facts = {**FACTS, "override_cpu": 1, "override_memory": 4096}
+    when larger than the floor (MB read as Mi)."""
+    facts = {**FACTS, "override_cpu": 4, "override_memory": 16384}
     files = gen.generate(facts, {"namespace": "ns1"})
     cm = yaml.safe_load(files["bzm_configmap.yaml"])["data"]
-    assert cm["KUBERNETES_RESOURCES_LIMITS_CPU"] == "1"
-    assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == "4Gi"
+    assert cm["KUBERNETES_RESOURCES_LIMITS_CPU"] == "4"
+    assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == "16Gi"
+    assert cm["KUBERNETES_RESOURCES_DEFAULT_CPU"] == "4"
+    assert cm["KUBERNETES_RESOURCES_DEFAULT_MEM"] == "16384"
     # An odd MB value stays in Mi rather than being rounded to a lie.
     odd = gen.generate({**FACTS, "override_memory": 8196},
                        {"namespace": "ns1"})
@@ -744,39 +753,37 @@ def test_engine_limits_derive_from_the_location():
     assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == "8Gi"
 
 
-def test_an_override_memory_below_an_engines_floor_is_not_derived():
-    """An overrideMemory below the floor is not derived; an explicit option
-    is never floored."""
-    for mb in (4, 32, 512):
+def test_an_override_at_or_below_an_engines_floor_is_not_derived():
+    """Location overrides at or below 2 CPU / 8192MB derive nothing: engines
+    stay at the floor, requests equal to limits. An explicit option below the
+    floor is refused, naming it."""
+    for cpu, mb in ((1, 4), (1, 32), (1, 512), (1, 4096), (2, 8192)):
         files = gen.generate(
-            {**FACTS, "override_cpu": 1, "override_memory": mb},
+            {**FACTS, "override_cpu": cpu, "override_memory": mb},
             {"namespace": "ns1"})
         cm = yaml.safe_load(files["bzm_configmap.yaml"])["data"]
         assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == footprint.ENGINE_DEFAULT_MEM, mb
-        assert cm["KUBERNETES_RESOURCES_LIMITS_CPU"] == "1"
-    at_floor = gen.generate({**FACTS, "override_memory": 1024},
-                            {"namespace": "ns1"})
-    cm = yaml.safe_load(at_floor["bzm_configmap.yaml"])["data"]
-    assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == "1Gi"
-    explicit = gen.generate(FACTS, {"namespace": "ns1",
-                                    "engine_mem_limit": "512Mi"})
-    cm = yaml.safe_load(explicit["bzm_configmap.yaml"])["data"]
-    assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == "512Mi"
+        assert cm["KUBERNETES_RESOURCES_LIMITS_CPU"] == footprint.ENGINE_DEFAULT_CPU, cpu
+        assert cm["KUBERNETES_RESOURCES_DEFAULT_CPU"] == "2"
+        assert cm["KUBERNETES_RESOURCES_DEFAULT_MEM"] == "8192"
+        assert json.loads(files["profile.json"])["engine_mem_limit"] in (None, "")
+    with pytest.raises(ValueError, match="engine_mem_limit"):
+        gen.generate(FACTS, {"namespace": "ns1", "engine_mem_limit": "512Mi"})
 
 
 def test_derived_engine_limits_land_in_the_profile_and_replay_stably():
     """Derived limits are recorded in profile.json, so a replay against
     changed facts reproduces the bundle."""
-    facts = {**FACTS, "override_cpu": 1, "override_memory": 4096}
+    facts = {**FACTS, "override_cpu": 4, "override_memory": 16384}
     files = gen.generate(facts, {"namespace": "ns1"})
     prof = json.loads(files["profile.json"])
-    assert prof["engine_cpu_limit"] == "1"
-    assert prof["engine_mem_limit"] == "4Gi"
-    resized = {**FACTS, "override_cpu": 4, "override_memory": 16384}
+    assert prof["engine_cpu_limit"] == "4"
+    assert prof["engine_mem_limit"] == "16Gi"
+    resized = {**FACTS, "override_cpu": 8, "override_memory": 32768}
     replay = gen.generate(resized, prof)
     cm = yaml.safe_load(replay["bzm_configmap.yaml"])["data"]
-    assert cm["KUBERNETES_RESOURCES_LIMITS_CPU"] == "1"
-    assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == "4Gi"
+    assert cm["KUBERNETES_RESOURCES_LIMITS_CPU"] == "4"
+    assert cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"] == "16Gi"
 
 
 def test_docker_derives_no_engine_limits():
@@ -802,9 +809,59 @@ def test_unparseable_engine_quantity_rejected():
 
 
 def test_engine_size_helper():
-    o = {**bundle_options.DEFAULT_OPTIONS, "engine_cpu_limit": "500m", "engine_mem_limit": "1Gi"}
-    assert bundle_options.engine_size(o) == (500, 1024 ** 3)
+    o = {**bundle_options.DEFAULT_OPTIONS, "engine_cpu_limit": "2500m", "engine_mem_limit": "10Gi"}
+    assert bundle_options.engine_size(o) == (2500, 10 * 1024 ** 3)
     assert bundle_options.engine_size(dict(bundle_options.DEFAULT_OPTIONS)) == (2000, 8 * 1024 ** 3)
+
+
+@pytest.mark.parametrize("fmt, facts_over, want", [
+    ("manifests", {"override_cpu": 1, "override_memory": 4096}, ("2", "8192Mi")),
+    ("helm", {"override_cpu": 1, "override_memory": 4096}, ("1", "4096Mi")),
+    ("docker", {"override_cpu": 1, "override_memory": 4096}, ("1", "4096Mi")),
+    ("helm", {}, ("2", "8192Mi")),
+])
+def test_crane_engine_requests_follow_the_format(fmt, facts_over, want):
+    """Manifests pin the engine requests with ALLOCATION_MODE=LIMITS; the
+    helm-crane chart and docker let a location's overrides replace them."""
+    o = {**bundle_options.DEFAULT_OPTIONS, "output_format": fmt}
+    facts = {**FACTS, **facts_over}
+    assert bundle_options.crane_engine_requests(facts, o) == want
+    assert bundle_options.location_sets_requests(facts, o) == (want[0] == "1")
+
+
+@pytest.mark.parametrize("cpu, mb, patch", [
+    (1, 4096, {}),
+    (2, 8192, {}),
+    (4, 16384, {"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}),
+])
+def test_resolve_engine_limits_derives_only_above_the_floor(cpu, mb, patch):
+    o = dict(bundle_options.DEFAULT_OPTIONS)
+    facts = {**FACTS, "override_cpu": cpu, "override_memory": mb}
+    assert bundle_options.resolve_engine_limits(facts, o) == patch
+
+
+@pytest.mark.parametrize("cpu, mem, size", [
+    ("2", "8Gi", (2000, 8 * 1024 ** 3)),
+    ("4", "16Gi", (4000, 16 * 1024 ** 3)),
+])
+def test_engine_size_accepts_the_floor_and_above(cpu, mem, size):
+    o = {**bundle_options.DEFAULT_OPTIONS, "engine_cpu_limit": cpu, "engine_mem_limit": mem}
+    assert bundle_options.engine_size(o) == size
+
+
+@pytest.mark.parametrize("over, option", [
+    ({"engine_cpu_limit": "1"}, "engine_cpu_limit"),
+    ({"engine_cpu_limit": "1999m"}, "engine_cpu_limit"),
+    ({"engine_mem_limit": "4Gi"}, "engine_mem_limit"),
+    ({"engine_mem_limit": "8191Mi"}, "engine_mem_limit"),
+])
+def test_engine_size_refuses_below_the_floor(over, option):
+    """BlazeMeter's engine minimum is 2 CPU / 8Gi; a smaller engine is refused,
+    naming the option, by engine_size and by generate()."""
+    with pytest.raises(ValueError, match=option):
+        bundle_options.engine_size({**bundle_options.DEFAULT_OPTIONS, **over})
+    with pytest.raises(ValueError, match=option):
+        gen.generate(FACTS, {"namespace": "ns1", **over})
 
 
 def test_crane_resources_come_from_the_constants():
@@ -907,15 +964,13 @@ def test_the_deploy_block_leads_with_a_command_that_makes_the_namespace(
     lines = [ln for ln in _deploy_block(readme)
              if ln.startswith((cli, "helm "))]
     assert lines, "the Deploy block prints no command at all"
+    assert lines[0] == (f"{cli} get namespace ns1 >/dev/null 2>&1 "
+                        f"|| {cli} create namespace ns1")
+    # ...and it is the *first* thing, not merely present: everything under
+    # it names the namespace with `-n`.
+    assert all("-n ns1" in ln for ln in lines[1:])
     if fmt == "helm":
-        assert lines[0].startswith("helm install")
-        assert "--create-namespace" in lines[0]
-    else:
-        assert lines[0] == (f"{cli} get namespace ns1 >/dev/null 2>&1 "
-                            f"|| {cli} create namespace ns1")
-        # ...and it is the *first* thing, not merely present: everything under
-        # it names the namespace with `-n`.
-        assert all("-n ns1" in ln for ln in lines[1:])
+        assert lines[-1].startswith("helm install")
     # The bundle does not own what it just created, and the README says so
     # rather than leaving a reader to infer it from a missing manifest.
     assert "bzm_namespace.yaml" not in gen.generate(
@@ -1108,9 +1163,9 @@ def test_no_limitrange_is_emitted():
 
 
 def test_profile_json_round_trips_new_options():
-    files = gen.generate(FACTS, {"namespace": "ns1", "engine_cpu_limit": "1"})
+    files = gen.generate(FACTS, {"namespace": "ns1", "engine_cpu_limit": "4"})
     prof = json.loads(files[bundle_names.PROFILE_FILE])
-    assert prof["engine_cpu_limit"] == "1"
+    assert prof["engine_cpu_limit"] == "4"
     assert prof["engine_mem_limit"] is None
     assert "emit_limitrange" not in prof
     assert "auth_token" not in prof
@@ -2241,7 +2296,8 @@ def test_compose_and_docker_run_describe_the_same_container():
     cases += [(f"compose:{i}", e) for i, e in enumerate(COMPOSE_CASES)]
     failures = []
     for name, extra in cases:
-        files = gen.generate(FACTS, {**DOCKER, **COMMON, **extra})
+        files = gen.generate(FACTS, {**DOCKER, **COMMON, **extra,
+                                     "output_format": "docker"})
         failures += [f"{name}: {d}" for d in _container_diffs(files)]
     assert not failures, "\n".join(
         ["the two files in the docker bundle describe different containers:"]
@@ -2757,11 +2813,12 @@ def test_cranes_own_mirror_target_is_the_reference_the_bundle_runs():
 
 def _cluster_overrides(files):
     """IMAGE_OVERRIDES as the bundle wrote it: the ConfigMap, or
-    imageOverrides in the values."""
+    imageOverride.executorImages in the chart values."""
     if "bzm_configmap.yaml" in files:
         return json.loads(yaml.safe_load(
             files["bzm_configmap.yaml"])["data"]["IMAGE_OVERRIDES"])
-    return yaml.safe_load(files[bundle_names.HELM_VALUES_FILE])["imageOverrides"]
+    values = yaml.safe_load(files[bundle_names.HELM_VALUES_FILE])
+    return values["imageOverride"]["executorImages"]
 
 
 CLUSTER_FORMATS = ("manifests", "helm")
@@ -2803,8 +2860,8 @@ def test_cranes_cluster_mirror_target_is_the_reference_the_bundle_runs():
     assert crane in manifests["bzm_deployment.yaml"]
     assert crane in [d for _, d in _mirror_pairs(manifests)]
     helm = _cluster_bundle("helm")
-    values = yaml.safe_load(helm[bundle_names.HELM_VALUES_FILE])
-    assert f"{values['image']['repository']}:{values['image']['tag']}" == crane
+    image = yaml.safe_load(helm[bundle_names.HELM_VALUES_FILE])["imageOverride"]
+    assert f"{image['craneImage']}:{image['tag']}" == crane
     assert crane in [d for _, d in _mirror_pairs(helm)]
 
 
@@ -2910,7 +2967,9 @@ def test_reserved_env_is_what_the_bundles_actually_write():
     assert written == set(bundle_env.RESERVED_ENV)
 
 
-def test_extra_env_reaches_every_format():
+def test_extra_env_reaches_manifests_and_docker_and_is_named_by_helm():
+    """The helm-crane chart has no field for free-form variables, so the helm
+    format ignores extra_env and its README names it."""
     env = {"PREFERRED_INTERFACE": "eth1", "KUBERNETES_USE_PRE_PULLING": "true"}
     base = {"ship_id": "bbb222", "auth_token": "de" * 32, "extra_env": env}
 
@@ -2919,9 +2978,9 @@ def test_extra_env_reaches_every_format():
     assert cm["data"]["PREFERRED_INTERFACE"] == "eth1"
     assert cm["data"]["KUBERNETES_USE_PRE_PULLING"] == "true"
 
-    values = yaml.safe_load(
-        gen.generate(FACTS, {**base, "output_format": "helm"})["bzm-opl-values.yaml"])
-    assert values["extraEnv"] == env
+    helm = gen.generate(FACTS, {**base, "output_format": "helm"})
+    assert "PREFERRED_INTERFACE" not in helm[bundle_names.HELM_VALUES_FILE]
+    assert "`extra_env`" in helm["README.md"]
 
     sh = gen.generate(FACTS, {**base, "output_format": "docker"})["bzm-opl-agent.sh"]
     assert "--env PREFERRED_INTERFACE=eth1" in sh
@@ -3048,20 +3107,24 @@ def test_the_readme_prints_the_create_command_keyed_to_what_is_mounted():
 
 
 def test_the_helm_bundle_ships_the_file_rather_than_inlining_the_pem():
-    """The helm bundle ships the certificate beside the chart and names it
-    in the values, which hold no PEM."""
+    """The helm bundle ships the certificate in the chart directory, under the
+    two names the values give, and the values hold no PEM. The names avoid
+    .crt and .pem, which the chart's .helmignore drops."""
     pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
     files = gen.generate(FACTS, {"namespace": "ns1", "output_format": "helm",
                                  "ca_bundle": pem})
-    assert files[f"{bundle_names.CHART_DIR}/{ca_trust.CA_FILENAME}"].strip() == pem
-    values = files[bundle_names.HELM_VALUES_FILE]
-    assert f'file: "{ca_trust.CA_FILENAME}"' in values
-    assert "BEGIN CERTIFICATE" not in values
-    # ...and with no certificate, the name alone and no file; the chart
-    # refuses the install until it is supplied.
+    ca_files = (bundle_names.HELM_CA_FILE, bundle_names.HELM_AWS_CA_FILE)
+    for name in ca_files:
+        assert files[f"{bundle_names.CHART_DIR}/{name}"].strip() == pem
+        assert not name.endswith((".crt", ".pem", ".key"))
+    values = yaml.safe_load(files[bundle_names.HELM_VALUES_FILE])["ca_bundle"]
+    assert (values["request_ca_bundle"], values["aws_ca_bundle"]) == ca_files
+    assert "BEGIN CERTIFICATE" not in files[bundle_names.HELM_VALUES_FILE]
+    # ...and with no certificate, the names alone and no file; the README
+    # says to copy the PEM in under both.
     named = gen.generate(FACTS, dict(CERT_FILE_OPTS, output_format="helm"))
-    assert f"{bundle_names.CHART_DIR}/corp-root.crt" not in named
-    assert 'file: "corp-root.crt"' in named[bundle_names.HELM_VALUES_FILE]
+    assert not any(f"{bundle_names.CHART_DIR}/{n}" in named for n in ca_files)
+    assert all(n in named["README.md"] for n in ca_files)
 
 
 def test_naming_a_file_and_supplying_a_pem_are_two_answers_to_one_question():
@@ -3120,7 +3183,7 @@ def test_the_notice_tells_a_named_file_from_one_nobody_has_named():
 
 @pytest.mark.parametrize("fmt,says", [
     ("manifests", "kubectl apply"),
-    ("helm", "helm install"),
+    ("helm", bundle_names.HELM_CA_FILE),
     ("docker", bundle_names.DOCKER_RUN_FILE),
 ])
 def test_the_notice_names_who_builds_the_configmap_on_this_format(fmt, says):
@@ -3163,10 +3226,22 @@ def test_every_configmap_value_survives_whatever_it_holds(use_secret):
             == bundle_env.proxy_env(o)["HTTP_PROXY"])
 
 
+def test_manifests_pin_engine_requests_to_the_limits_at_the_defaults():
+    """ALLOCATION_MODE LIMITS makes crane take requests from the ConfigMap
+    rather than the location's overrides; at defaults both are 2 CPU / 8Gi."""
+    cm = yaml.safe_load(gen.generate(FACTS, {"namespace": "ns1"})
+                        ["bzm_configmap.yaml"])["data"]
+    assert cm["KUBERNETES_RESOURCES_ALLOCATION_MODE"] == "LIMITS"
+    assert (cm["KUBERNETES_RESOURCES_DEFAULT_CPU"],
+            cm["KUBERNETES_RESOURCES_DEFAULT_MEM"],
+            cm["KUBERNETES_RESOURCES_LIMITS_CPU"],
+            cm["KUBERNETES_RESOURCES_LIMITS_MEMORY"]) == ("2", "8192", "2", "8Gi")
+
+
 @pytest.mark.parametrize("over, cpu, mem", [
     ({}, "2", "8192"),
     ({"engine_cpu_limit": "4", "engine_mem_limit": "16Gi"}, "4", "16384"),
-    ({"engine_cpu_limit": "1500m", "engine_mem_limit": "6144Mi"}, "1500m", "6144"),
+    ({"engine_cpu_limit": "2500m", "engine_mem_limit": "10240Mi"}, "2500m", "10240"),
 ])
 def test_engines_request_what_they_are_limited_to(over, cpu, mem):
     """KUBERNETES_RESOURCES_DEFAULT_CPU/_MEM carry the engine requests, equal to

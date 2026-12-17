@@ -237,16 +237,23 @@ def test_reading_the_secret_back_does_not_hand_over_the_token(fake_account,
     assert "SECRET-TOKEN-VALUE" in (tmp_path / "bzm_secret.yaml").read_text()
 
 
-def test_the_chart_overlay_hides_its_token_too(fake_account, tmp_path):
-    """The helm format carries the token in bzm-opl-values.yaml instead, under
-    a different key -- so redacting only the Secret would have missed it."""
+@pytest.mark.parametrize("use_secret", [True, False])
+def test_the_helm_bundle_hides_its_token_in_every_file(fake_account, tmp_path,
+                                                       use_secret):
+    """The helm format carries the token in bzm_secret.yaml, or inline in the
+    chart values as env.authtoken. Every file read back is redacted."""
     ok("opl_bundle", "generate",
        {"facts": FACTS, "out_dir": str(tmp_path), "rotate_token": True,
-        "options": {"output_format": "helm"}})
-    body = ok("opl_bundle", "read",
-              {"out_dir": str(tmp_path), "name": "bzm-opl-values.yaml"})
-    assert "SECRET-TOKEN-VALUE" not in body["content"]
-    assert body["redacted_fields"] == 1
+        "options": {"output_format": "helm", "use_secret": use_secret}})
+    holder = (bundle_names.SECRET_FILE if use_secret
+              else bundle_names.HELM_VALUES_FILE)
+    assert "SECRET-TOKEN-VALUE" in (tmp_path / holder).read_text()
+    for path in sorted(p for p in tmp_path.rglob("*") if p.is_file()):
+        name = str(path.relative_to(tmp_path))
+        body = ok("opl_bundle", "read", {"out_dir": str(tmp_path), "name": name})
+        assert "SECRET-TOKEN-VALUE" not in body["content"], name
+        if name == holder:
+            assert body["redacted_fields"] == 1
 
 
 def test_a_file_with_no_token_is_returned_untouched(fake_account, tmp_path):
