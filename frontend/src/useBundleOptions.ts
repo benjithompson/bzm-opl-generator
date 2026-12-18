@@ -13,6 +13,9 @@ export function merged(o: Options, p: Options | null | undefined): Options {
   return Object.keys(p).some((k) => o[k] !== p[k]) ? { ...o, ...p } : o;
 }
 
+/** Options that name one agent, never carried from one bundle to the next. */
+const IDENTITY_KEYS = ["auth_token", "ship_id", "harbor_id"] as const;
+
 /** The generator options being edited, which option groups are switched on,
  *  and the writes the form makes to them. */
 export function useBundleOptions() {
@@ -51,16 +54,28 @@ export function useBundleOptions() {
     return { ...o, proxy: Object.values(p).some(Boolean) ? p : null };
   }), []);
 
-  /** Replace the options with a profile file's, over the defaults. */
+  /** Replace the options with a profile file's, over the defaults. The agent's
+   *  identity and credential stay as they are: a profile is meant to be reused
+   *  across agents, and the token may be the only copy. Groups are worked out
+   *  again from the new options. */
   const importProfile = useCallback((file: File, onError: (msg: string) => void) => {
-    file.text().then((t) => setOptions({ ...defaults, ...JSON.parse(t) }))
-      .catch(() => onError("could not parse profile JSON"));
+    file.text().then((t) => {
+      const read: unknown = JSON.parse(t);
+      if (!read || typeof read !== "object" || Array.isArray(read)) throw new Error();
+      setOptions((o) => {
+        const kept = Object.fromEntries(IDENTITY_KEYS
+          .filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+        return { ...defaults, ...(read as Options), ...kept };
+      });
+      setGrpOn(allGroupsOff());
+      onError("");
+    }).catch(() => onError(`${file.name} is not a profile: it must be a JSON object.`));
   }, [defaults]);
 
   /** Download the options that differ from the defaults, minus the identity
    *  and the credential. */
   const exportProfile = useCallback(() => {
-    const drop = new Set(["auth_token", "ship_id"]);
+    const drop = new Set<string>(IDENTITY_KEYS);
     const clean = Object.fromEntries(Object.entries(options)
       .filter(([k, v]) => !drop.has(k) && v !== defaults[k]));
     const a = document.createElement("a");

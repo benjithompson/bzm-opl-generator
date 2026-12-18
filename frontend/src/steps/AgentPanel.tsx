@@ -304,7 +304,8 @@ export function AgentPanel({
                 Refresh
               </Button>}
             summary={location
-              ? `${location.name} · ${location.slots ?? "?"} engine(s)/agent`
+              ? `${location.name}${location.slots != null
+                  ? ` · ${plural(location.slots, "engine")} per agent` : ""}`
               : "none selected"}
             hint="A location holds agents. Open one to see what the sizing
                   above would change about it, and to save that change.">
@@ -313,11 +314,12 @@ export function AgentPanel({
               <p className="text-2xs text-slate-500">
                 {locations.accountName ? (
                   <>Locations in <b>{locations.workspaceName ?? "every workspace"}</b>
-                  {" · "}{locations.accountName}. Change either at the foot of the menu.</>
+                  {" · "}{locations.accountName}. Change either in the account
+                  menu at the bottom left.</>
                 ) : (
                   <span className="text-amber-700">
-                    Choose an account at the foot of the menu to list its
-                    locations.
+                    Choose an account in the account menu at the bottom left
+                    to list its locations.
                   </span>
                 )}
               </p>
@@ -365,7 +367,7 @@ export function AgentPanel({
                           + (n ? "bg-emerald-500" : "bg-amber-400")} />
                         <span className="font-medium">{l.name}</span>
                         <span className="text-xs text-slate-400 truncate">
-                          {l.slots} engine{l.slots === 1 ? "" : "s"}/agent
+                          {plural(l.slots ?? 0, "engine")} per agent
                           {l.threadsPerEngine
                             ? ` × ${l.threadsPerEngine.toLocaleString()} VUs` : ""}
                         </span>
@@ -391,7 +393,10 @@ export function AgentPanel({
                   );
                 })}
                 {!!source.who && shown.length === 0 && !locations.busy && (
-                  <p className="px-3 py-2 text-sm text-slate-400">no locations match</p>
+                  <p className="px-3 py-2 text-sm text-slate-500">
+                    {filter.trim() ? "no locations match the filter"
+                      : "no locations in this workspace yet"}
+                  </p>
                 )}
               </div>
             </div>
@@ -430,13 +435,13 @@ export function AgentPanel({
                         {empty ? "Create the first agent in this location"
                                : "New agent in this location"}
                       </p>
-                      <Field label="Name">
+                      <Field label="Name" required>
                         <TextInput value={newName} onChange={setNewName}
                           placeholder="e.g. k8s-prod-cluster" />
                       </Field>
                       <div className="flex gap-2 items-center">
                         {/* Busy while it waits: a second click is a second agent. */}
-                        <Button disabled={!locations.selectedId || !newName}
+                        <Button disabled={!locations.selectedId || !newName.trim()}
                           busy={makingShip} onClick={createShip}>
                           {makingShip ? "Creating…" : "Create"}
                         </Button>
@@ -445,11 +450,14 @@ export function AgentPanel({
                             Cancel
                           </Button>
                         )}
+                        {!newName.trim() && (
+                          <span className="text-2xs text-amber-700">name the agent first</span>
+                        )}
                       </div>
                     </div>
                   ) : (
                     <Button kind="ghost" onClick={() => agents.setShowCreate(true)}>
-                      + New agent identity (recommended)
+                      + New agent
                     </Button>
                   )}
 
@@ -463,9 +471,9 @@ export function AgentPanel({
                           // Selected in the same blue as a location.
                           <div key={s.id} className={on ? "bg-bzm/10"
                             : i % 2 ? "bg-slate-50/70" : "bg-white"}>
-                            {/* A div: a button would nest the buttons inside it. */}
-                            <div onClick={() => toggle(s.id)}
-                              className={"w-full text-left px-3 py-2.5 text-sm hover:bg-slate-100 flex items-center gap-2 cursor-pointer "
+                            <button type="button" onClick={() => toggle(s.id)}
+                              aria-expanded={isOpen}
+                              className={"w-full text-left px-3 py-2.5 text-sm hover:bg-slate-100 flex items-center gap-2 "
                                 + (on ? "border-l-4 border-bzm" : "")}>
                               <Chevron open={isOpen} className="text-xs w-3 text-center" />
                               <span className={"h-1.5 w-1.5 rounded-full shrink-0 "
@@ -480,15 +488,15 @@ export function AgentPanel({
                                   {arm === "done" ? "token regenerated" : "token in hand"}
                                 </span>
                               )}
-                              {!on && <span className="text-2xs text-slate-400">reuse</span>}
-                            </div>
+                              {!on && <span className="text-2xs text-slate-500">reuse</span>}
+                            </button>
 
                             <Collapse open={isOpen}>
                               {agentRow.shown(s.id) && (
                                 <div className="px-3 pb-3 pl-10 space-y-2">
                                   <label className="block">
                                     <span className="text-xs font-medium text-slate-600">
-                                      Agent AUTH_TOKEN
+                                      AUTH_TOKEN
                                     </span>
                                     <SecretInput value={credential.token}
                                       onChange={credential.setToken}
@@ -535,7 +543,7 @@ export function AgentPanel({
                                         This kills the token {s.name || s.id} is running on.
                                       </p>
                                       <p className="text-2xs text-red-800 mt-0.5">
-                                        {rotateHazard(s.id)} A new agent instead
+                                        {rotateHazard(s.name || s.id)} A new agent instead
                                         costs nothing and leaves that install alone.
                                       </p>
                                     </Callout>
@@ -570,8 +578,10 @@ export function AgentPanel({
               <NoticeMsg msg={agents.tokenNotice} />
               {agents.facts && (
                 <p className="text-xs text-slate-500">
-                  image inventory: {agents.facts.images_source} · functionalities:{" "}
-                  {agents.facts.func_ids?.join(", ")}
+                  Runs{" "}
+                  {(agents.facts.func_ids ?? []).map((id) =>
+                    locations.create.choices.find((c) => c.id === id)?.label ?? id)
+                    .join(", ") || "nothing declared"}
                 </p>
               )}
               {/* Confirming the agent, like the location: a lone agent is
@@ -638,14 +648,14 @@ function NewLocation({ create }: { create: NewLocationHandover }) {
         </div>
         {/* The minimum is on the field from the moment the box is ticked; the
             refusal below is BlazeMeter's own words. Nothing raises it for you. */}
-        <Field label="Slots"
+        <Field label="Engines per agent" required
           hint={rule ? `${rule.label} needs at least ${rule.minimum}`
-                     : "concurrent engines"}>
+                     : "BlazeMeter's slots"}>
           <NumberInput className="w-20" value={String(draft.slots)}
             onChange={(v) => setDraft((d) => ({ ...d, slots: Number(v) }))} />
         </Field>
-        <Field label="Threads per engine"
-          hint="required — tests can't start without it">
+        <Field label="Virtual users per engine" required
+          hint="tests cannot start without it">
           <NumberInput className="w-24" value={String(draft.threads_per_engine)}
             onChange={(v) =>
               setDraft((d) => ({ ...d, threads_per_engine: Number(v) }))} />

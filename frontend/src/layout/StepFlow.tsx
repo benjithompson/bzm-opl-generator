@@ -2,7 +2,7 @@
 // the step scrolls inside itself. Steps arrive as children (number and title
 // read off the element); whether each may be left arrives as `done`.
 import {
-  Children, isValidElement, ReactElement, ReactNode, useState,
+  Children, isValidElement, ReactElement, ReactNode, useRef, useState,
 } from "react";
 
 interface StepFlowProps {
@@ -31,6 +31,7 @@ export function StepFlow({ at, onGo, done, blockedBy, footer, children }: StepFl
   // Steps the user has opened: a step can be done on arrival, and a tick on
   // one nobody has looked at would claim too much.
   const [seen, setSeen] = useState<Record<number, boolean>>({ 0: true });
+  const scroller = useRef<HTMLDivElement>(null);
 
   const steps = Children.toArray(children).filter(isValidElement).map((el, i) => {
     const props = (el as ReactElement<{ n?: number; title?: string }>).props;
@@ -43,8 +44,10 @@ export function StepFlow({ at, onGo, done, blockedBy, footer, children }: StepFl
     const to = Math.max(0, Math.min(steps.length - 1, i));
     onGo(to);
     setSeen((s) => ({ ...s, [to]: true }));
-    window.scrollTo({ top: 0 });
+    // The step scrolls inside its own box, not the window.
+    if (scroller.current) scroller.current.scrollTop = 0;
   };
+
   const stateOf = (i: number) =>
     i === at ? "now" as const
       : done[i] && seen[i] ? "done" as const : "todo" as const;
@@ -58,8 +61,10 @@ export function StepFlow({ at, onGo, done, blockedBy, footer, children }: StepFl
         <div className="py-2 flex items-center gap-4">
           {/* Scrolls rather than running under the buttons when narrow. */}
           <div className="flex items-center gap-1.5 grow min-w-0 overflow-x-auto">
+            {/* Any step can be opened: a later one says what it still needs. */}
             {steps.map((s, i) => (
               <button type="button" key={s.n} onClick={() => go(i)}
+                aria-current={i === at ? "step" : undefined}
                 className={"flex items-center gap-1.5 rounded-full pl-1 pr-3 py-1 "
                   + (i === at ? "bg-white shadow-sm" : "hover:bg-white/60")}>
                 <span className={dotCls(stateOf(i))}>
@@ -95,7 +100,7 @@ export function StepFlow({ at, onGo, done, blockedBy, footer, children }: StepFl
         <p className="text-2xs text-amber-700 pt-2">{blockedBy[at]}</p>
       )}
       {/* The step owns the scrolling, so the bar above never moves. */}
-      <div className="mt-3 flex-1 min-h-0 overflow-y-auto pr-1">
+      <div ref={scroller} className="mt-3 flex-1 min-h-0 overflow-y-auto pr-1">
         {steps[at]?.node}
       </div>
       {footer}

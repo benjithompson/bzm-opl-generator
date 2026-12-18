@@ -70,11 +70,11 @@ const LABELS: Record<keyof Draft, string> = {
 };
 
 const HINTS: Record<keyof Draft, string> = {
-  slots: "BlazeMeter's `slots` — one agent's engines, not the location's total",
+  slots: "BlazeMeter's slots: one agent's engines, not the location's total",
   threads_per_engine: "unset, every test start fails with 403",
   override_cpu: "replaces the bundle's engine CPU request — blank keeps it",
-  override_memory: "replaces the bundle's engine memory request, in MB — "
-    + "blank keeps it",
+  override_memory: "replaces the bundle's engine memory request, in MB "
+    + "(8Gi is 8192) — blank keeps it",
 };
 
 export function LocationSettings(props: {

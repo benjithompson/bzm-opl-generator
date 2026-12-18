@@ -30,7 +30,7 @@ const CARRIES: Record<TokenBranch, string> = {
   // it, and a missing sentence would leave the line blank.
   reused: "the AUTH_TOKEN already in that folder",
   placeholder: `the AUTH_TOKEN as its marker, ${marker("auth_token")}; `
-    + "fill it in before you apply the bundle",
+    + "fill it in before you use the bundle",
 };
 
 /** What the next download will do, from the preview's own report. Before the

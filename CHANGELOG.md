@@ -47,6 +47,16 @@ anything that breaks.
   step; names the files each format's download holds; and refuses an engine
   size below the minimum where it is typed.
 
+- **The web page keeps your work and says why it waits.** Importing a
+  profile keeps the agent's AUTH_TOKEN and IDs, and a file that is not a
+  profile is refused beside Import. A greyed Download says why under the
+  button. Next names what step 1 still needs. Download shows progress and
+  what the bundle carries. "Use a different key" works while connected.
+  Agent rows, Import, Browse and the output format work from the keyboard;
+  the connect dialog is the browser's own dialog; the proxy password is
+  masked. With the preview open, the Configure step stacks instead of
+  wrapping one word per line.
+
 - **torero and richrach are described from their own code.** `IMAGES.md`,
   `images --explain` and the Images view now say what each one does: torero
   checks a test's script files and sends the result to BlazeMeter (it runs no

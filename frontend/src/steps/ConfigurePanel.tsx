@@ -3,10 +3,10 @@
 // IGNORED_BY_FORMAT). Shared groups sit in Agent settings; a functionality's own
 // groups sit in its card, shown only for what the location runs. The rail names
 // what is set.
-import { ReactNode, useState } from "react";
+import { ReactNode, useRef, useState } from "react";
 import { Functionality, Options } from "../api";
 import {
-  Button, Callout, Check, Chevron, Field, inputCls, SegmentedControl,
+  Button, Callout, Check, Chevron, ErrorMsg, Field, inputCls, SegmentedControl,
 } from "../components";
 import { envToRows } from "../env";
 import { Applies, keysApply, OUTPUT_FORMATS } from "../formats";
@@ -60,7 +60,8 @@ interface ConfigurePanelProps {
   saOk: boolean;
   saCreate: boolean;
   exportProfile: () => void;
-  importProfile: (f: File) => void;
+  /** Reads a profile file; `onError` gets the refusal, or "" once it worked. */
+  importProfile: (f: File, onError: (msg: string) => void) => void;
 }
 
 function rows(p: ConfigurePanelProps, gs: OptionGroup[]) {
@@ -228,6 +229,7 @@ function FunctionalityCard(
                 Ticking one suggests its namespace, as picking a location does;
                 a typed namespace still wins. */}
             <input type="checkbox" checked={on}
+              aria-label={`${feat.label} enabled`}
               onChange={(e) => p.declare(feat.id, e.target.checked)} />
             Enabled
           </label>
@@ -246,8 +248,7 @@ function FunctionalityCard(
       {/* Not declared (manual entry), nothing of its own, or its rows. */}
       {!on ? (
         <p className="px-3 py-3 text-2xs text-slate-500">
-          Not what this identity was declared to run — tick <b>Enabled</b> above
-          to configure it.
+          Not enabled for this agent. Tick <b>Enabled</b> to configure it.
         </p>
       ) : own.length || note ? (
         <div className="divide-y divide-slate-100">
@@ -312,7 +313,8 @@ export function ConfigurePanel(p: ConfigurePanelProps) {
   /** A section's groups, as the rail worked them out. */
   const groupsIn = (id: string) => secs.find((s) => s.id === id)?.gs ?? [];
   return (
-    <div className="space-y-4">
+    // A container, so the rail folds away when the preview narrows this column.
+    <div className="space-y-4 @container">
       {/* First and full width: it decides which of the other fields exist. */}
       <SegmentedControl
         label="Output format"
@@ -329,19 +331,11 @@ export function ConfigurePanel(p: ConfigurePanelProps) {
         </Callout>
       )}
 
-      <div className="flex gap-2 items-center flex-wrap">
-        <span className="flex-1" />
-        <Button kind="ghost" onClick={p.exportProfile}>Export</Button>
-        <label className="rounded-md px-3 py-1.5 text-sm font-medium border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer">
-          Import
-          <input type="file" accept=".json" className="hidden"
-            onChange={(e) => e.target.files?.[0] && p.importProfile(e.target.files[0])} />
-        </label>
-      </div>
+      <ProfileBar exportProfile={p.exportProfile} importProfile={p.importProfile} />
 
-      <div className="grid grid-cols-[13rem_1fr] gap-6 items-start">
-        <nav className="sticky top-4 space-y-1">
-          <p className="text-3xs font-semibold uppercase tracking-wide text-slate-400 px-2">
+      <div className="grid gap-6 items-start @3xl:grid-cols-[13rem_1fr]">
+        <nav className="sticky top-4 space-y-1 hidden @3xl:block">
+          <p className="text-3xs font-semibold uppercase tracking-wide text-slate-500 px-2">
             In this bundle
           </p>
           {secs.map((s) => {
@@ -420,9 +414,9 @@ export function ConfigurePanel(p: ConfigurePanelProps) {
             {/* Ticking nothing is allowed and said. */}
             {p.sourceMode === "manual" && p.enabled?.length === 0 && (
               <Callout tone="amber" className="mt-1.5 text-2xs">
-                Nothing is declared, so nothing says which funcIds this identity
-                runs — and the images its bundle carries are chosen from those.
-                Tick what it runs above.
+                Nothing is ticked, so nothing says what this agent runs, and
+                the images in its bundle are chosen from that. Tick what it
+                runs above.
               </Callout>
             )}
             {/* BlazeMeter's display names, not ids. */}
@@ -484,6 +478,35 @@ export function ConfigurePanel(p: ConfigurePanelProps) {
           </section>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Save the options as a profile, or load one. The file input is the native
+ *  control, hidden and opened from a button, so the keyboard reaches it. */
+function ProfileBar(p: {
+  exportProfile: () => void;
+  importProfile: (f: File, onError: (msg: string) => void) => void;
+}) {
+  const file = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState("");
+  return (
+    <div>
+      <div className="flex gap-2 items-center flex-wrap">
+        <span className="flex-1 text-2xs text-slate-500">
+          A profile is these settings as a JSON file, to reuse for another agent.
+        </span>
+        <Button kind="ghost" onClick={p.exportProfile}>Export</Button>
+        <Button kind="ghost" onClick={() => file.current?.click()}>Import</Button>
+        <input ref={file} type="file" accept=".json" hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            // Cleared so picking the same file again still fires.
+            e.target.value = "";
+            if (f) p.importProfile(f, setError);
+          }} />
+      </div>
+      <ErrorMsg msg={error || null} />
     </div>
   );
 }

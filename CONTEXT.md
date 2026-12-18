@@ -92,7 +92,7 @@ What the planner computes from a sizing: engines, nodes, a machine size, and
 the request document a platform team is handed.
 
 **Preset**:
-A named engine size — Small, Standard, Large or Custom. Only ever an engine
+A named engine size — Standard (2 CPU / 8Gi, the minimum), Large or Custom. Only ever an engine
 size.
 
 **Assumed figure**:

@@ -92,7 +92,7 @@ export function caModePatch(o: Options, mode: CaMode): OptionPatch {
 // from the location's overrides when no option names them. None is below the
 // served engine minimum, which the custom fields are held to.
 export const ENGINE_SIZES = [
-  { id: "standard", cpu: "2", mem: "8Gi", label: "Standard — 2 CPU / 8Gi (BlazeMeter default)" },
+  { id: "standard", cpu: "2", mem: "8Gi", label: "Standard — 2 CPU / 8Gi (BlazeMeter minimum)" },
   { id: "large", cpu: "4", mem: "16Gi", label: "Large — 4 CPU / 16Gi (heavy scripts)" },
 ];
 
@@ -252,8 +252,8 @@ export const OPTION_GROUPS: OptionGroup[] = [
   {
     id: "sv",
     title: "Service virtualization",
-    hint: "only for locations with the mockServices functionality",
-    requiredHint: "this location runs mockServices — virtual services need an ingress",
+    hint: "only for locations that run Service Virtualization",
+    requiredHint: "this location runs Service Virtualization — virtual services need an ingress",
     // Declining on a location that runs mockServices is allowed; this says
     // what it costs.
     declinedHint: "performance only — virtual services deployed here will stall at WAITING_FOR_DOMAIN",
@@ -456,7 +456,7 @@ export function configureBlockedBy(
   if (!needs.length) return "";
   const list = needs.length === 1 ? needs[0]
     : `${needs.slice(0, -1).join(", ")} and ${needs[needs.length - 1]}`;
-  return `${list} first`;
+  return `finish ${list} first`;
 }
 
 // -- the served vocabulary ---------------------------------------------------

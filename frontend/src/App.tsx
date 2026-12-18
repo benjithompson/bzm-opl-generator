@@ -631,8 +631,13 @@ export default function App({ api }: { api: Api }) {
   const locConfirmed = !!harborId && confirmed.loc === harborId;
   const shipConfirmed = !!shipId && confirmed.ship === shipId;
   const chosen = sourceMode === "manual" || (locConfirmed && shipConfirmed);
-  const agentBlocked = !facts || !shipId
-    ? "fill in the agent details to continue"
+  const agentBlocked = sourceMode === "manual" && !manualReady
+    ? "correct the value marked in step 1 to continue"
+    : sourceMode === "connect" && !harborId ? "pick a location to continue"
+    : sourceMode === "connect" && !shipId ? "pick or create an agent to continue"
+    : !facts || !shipId
+      ? (factsBusy || manualReading ? "reading the agent's details…"
+                                    : "the agent's details could not be read; see step 1")
     : chosen ? ""
     : "confirm " + [!locConfirmed ? "the location" : "",
                     !shipConfirmed ? "the agent" : ""]
@@ -755,7 +760,9 @@ export default function App({ api }: { api: Api }) {
 
   // BlazeMeter refuses a create below the slot minimum, so it is said first.
   const createLocBlockedBy = !newLoc.name.trim() ? "name the location first"
-    : !newLoc.workspace_id ? "pick a workspace above first"
+    : !newLoc.workspace_id ? "pick a workspace in the account menu first"
+    : newLoc.func_ids.length === 0 ? "tick what the location runs first"
+    : !(newLoc.threads_per_engine > 0) ? "give the virtual users per engine first"
     : slotsBlockedBy(newLoc.func_ids, newLoc.slots, slotMinimums);
 
   /** Create the private location the form describes, and select it. */
@@ -925,7 +932,7 @@ export default function App({ api }: { api: Api }) {
         </Section>
 
         <Section n={2} title="Configure"
-          hint="Everything re-renders the preview live.">
+          hint="What goes in the bundle. Open Preview on the right to see the files.">
           <ConfigurePanel
             functionalities={functionalities} declare={declareFunctionality}
             sourceMode={sourceMode} enabled={enabled}
@@ -942,7 +949,7 @@ export default function App({ api }: { api: Api }) {
             incomplete={incomplete} blanks={blanks}
             namespaceOk={namespaceOk} saOk={saOk} saCreate={saCreate}
             exportProfile={exportProfile}
-            importProfile={(f) => importProfile(f, setGenErr)} />
+            importProfile={importProfile} />
         </Section>
 
         <Section n={3} title="Download & verify">
@@ -984,8 +991,8 @@ export default function App({ api }: { api: Api }) {
             <span className="text-bzm">BlazeMeter</span> OPL Generator
           </h1>
           <span className="text-xs text-slate-400 truncate">
-            private-location agents as Kubernetes / OpenShift manifests,
-            helm-crane values or a docker run script, from your real account
+            private-location agents for Kubernetes and OpenShift (manifests or
+            BlazeMeter's helm-crane chart) or Docker, from your real account
           </span>
         </div>
       </header>

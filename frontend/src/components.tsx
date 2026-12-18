@@ -1,4 +1,7 @@
-import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  PointerEvent as ReactPointerEvent, ReactNode, useEffect, useId, useMemo, useRef,
+  useState,
+} from "react";
 
 export function Section(props: {
   n: number; title: string; hint?: string; done?: boolean; children: ReactNode;
@@ -41,7 +44,7 @@ export function Field(props: {
         {props.label}{props.required && <RequiredMark />}
       </span>
       {props.children}
-      {props.hint && <span className="text-2xs text-slate-400">{props.hint}</span>}
+      {props.hint && <span className="text-2xs text-slate-500">{props.hint}</span>}
     </label>
   );
 }
@@ -222,7 +225,7 @@ export function Button(props: {
   busy?: boolean;
 }) {
   const base = "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm "
-    + "font-medium transition-colors disabled:opacity-40"
+    + "font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-40"
     + (props.block ? " w-full justify-center" : "");
   const kinds = {
     primary: "bg-bzm text-white hover:bg-bzm-dark",
@@ -335,15 +338,30 @@ export function SegmentedControl(props: {
       {props.label && (
         <span className="text-xs font-medium text-slate-600">{props.label}</span>
       )}
+      {/* Side by side while each option has room, stacked below that. Arrow
+          keys move the choice, as in a native radio group; Tab stops once. */}
       <div role="radiogroup" aria-label={props.label}
-        className="mt-1 grid gap-2" style={{
-          gridTemplateColumns: `repeat(${props.options.length}, minmax(0, 1fr))`,
+        className="mt-1 grid gap-2 grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]"
+        onKeyDown={(e) => {
+          const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+          if (!step) return;
+          const live = props.options.filter((o) => !o.disabledReason);
+          const i = live.findIndex((o) => o.value === props.value);
+          const next = live[(i + step + live.length) % live.length];
+          if (!next) return;
+          e.preventDefault();
+          props.onChange(next.value);
+          e.currentTarget.querySelector<HTMLElement>(
+            `[data-value="${CSS.escape(next.value)}"]`)?.focus();
         }}>
         {props.options.map((o) => {
           const on = o.value === props.value;
           const off = !!o.disabledReason;
           return (
             <button type="button" key={o.value} role="radio" aria-checked={on} disabled={off}
+              data-value={o.value}
+              tabIndex={on || (!props.options.some((x) => x.value === props.value)
+                && o === props.options.find((x) => !x.disabledReason)) ? 0 : -1}
               title={o.disabledReason}
               onClick={() => props.onChange(o.value)}
               className={"text-left rounded-md border px-3 py-2 transition-colors " +
@@ -520,8 +538,10 @@ export function SearchSelect(props: {
   );
 }
 
-/** A centred modal: dims the page, and Escape or a click outside closes it.
- *  Nothing is rendered while closed, so a dismissed form does not keep its input. */
+/** A centred modal on the native <dialog>: the browser makes the page inert,
+ *  keeps focus inside, closes on Escape and returns focus to the opener. A
+ *  click on the backdrop also closes it. Nothing is rendered while closed, so
+ *  a dismissed form does not keep its input. */
 export function Modal(props: {
   open: boolean;
   onClose: () => void;
@@ -529,35 +549,64 @@ export function Modal(props: {
   hint?: string;
   children: ReactNode;
 }) {
+  const { open } = props;
+  const ref = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
+  const titleId = useId();
+  // The latest onClose, read from the dialog's events without re-binding them.
+  const onClose = useRef(props.onClose);
+  useEffect(() => { onClose.current = props.onClose; });
   useEffect(() => {
-    if (!props.open) return;
-    const h = (e: KeyboardEvent) => { if (e.key === "Escape") props.onClose(); };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [props]);
-  if (!props.open) return null;
+    const d = ref.current;
+    if (!open || !d || d.open) return;
+    // jsdom has no showModal; the open attribute shows it there.
+    if (typeof d.showModal === "function") d.showModal();
+    else d.setAttribute("open", "");
+  }, [open]);
+  if (!open) return null;
+  // Backdrop clicks where `closedby` is missing (Safari): pressed and released
+  // outside the box, so a text selection that ends there does not close it.
+  const outside = (e: ReactPointerEvent<HTMLDialogElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right
+      || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  // Closed through the dialog where it can be, so its close event fires once;
+  // straight to onClose where the dialog API is missing.
+  const dismiss = () => {
+    const d = ref.current;
+    if (d?.open && typeof d.close === "function") d.close();
+    else onClose.current();
+  };
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      onClick={props.onClose}>
-      <div className="absolute inset-0 bg-slate-900/40" />
-      <div role="dialog" aria-modal="true" aria-label={props.title}
-        onClick={(e) => e.stopPropagation()}
-        className="relative bg-white rounded-xl shadow-2xl w-full max-w-xl
-                   border border-slate-200">
-        <div className="flex items-baseline gap-2 px-4 py-3 border-b border-slate-200">
-          <h2 className="text-sm font-semibold text-slate-900">{props.title}</h2>
-          {props.hint && (
-            <span className="text-2xs text-slate-500 truncate">{props.hint}</span>
-          )}
-          <span className="grow" />
-          <button type="button" onClick={props.onClose} aria-label="Close"
-            className="text-slate-400 hover:text-slate-700 text-sm leading-none px-1">
-            ✕
-          </button>
-        </div>
-        <div className="p-4">{props.children}</div>
+    <dialog ref={ref} aria-labelledby={titleId}
+      {...({ closedby: "any" } as object)}
+      onClose={() => onClose.current()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && typeof e.currentTarget.showModal !== "function") dismiss();
+      }}
+      onPointerDown={(e) => { pressedOutside.current = outside(e); }}
+      onPointerUp={(e) => {
+        if (!("closedBy" in HTMLDialogElement.prototype)
+            && pressedOutside.current && outside(e)) dismiss();
+      }}
+      className="m-auto p-0 bg-white rounded-xl shadow-2xl w-[calc(100%-2rem)] max-w-xl
+                 border border-slate-200 overscroll-contain
+                 backdrop:bg-slate-900/40 backdrop:overflow-hidden
+                 backdrop:overscroll-contain">
+      <div className="flex items-baseline gap-2 px-4 py-3 border-b border-slate-200">
+        <h1 id={titleId} className="text-sm font-semibold text-slate-900">{props.title}</h1>
+        {props.hint && (
+          <span className="text-2xs text-slate-500 truncate">{props.hint}</span>
+        )}
+        <span className="grow" />
+        <button type="button" onClick={dismiss} aria-label="Close"
+          className="text-slate-500 hover:text-slate-800 text-sm leading-none px-1">
+          ✕
+        </button>
       </div>
-    </div>
+      <div className="p-4">{props.children}</div>
+    </dialog>
   );
 }
 

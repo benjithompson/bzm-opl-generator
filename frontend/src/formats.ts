@@ -14,17 +14,17 @@ export const OUTPUT_FORMATS: OutputFormat[] = [
   {
     id: "manifests",
     label: "Kubernetes manifests",
-    hint: "Flat YAML you kubectl apply. Live-testable with bzm-opl-gen livetest.",
+    hint: "Plain YAML that you apply with kubectl.",
   },
   {
     id: "helm",
     label: "Helm chart",
-    hint: "The chart plus a values overlay from this account. helm install / upgrade.",
+    hint: "BlazeMeter's helm-crane chart and a values file. You install it with helm.",
   },
   {
     id: "docker",
     label: "Docker",
-    hint: "One agent as one container on a host. A docker run script, not a cluster.",
+    hint: "One agent as one container on a host, with a run script and a compose file.",
   },
 ];
 

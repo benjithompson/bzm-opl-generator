@@ -7,10 +7,10 @@ import {
   Api, AgentStatus, Facts, Options, SvCheckOut, SvMocksOut,
 } from "../api";
 import { Attempt, NO_ATTEMPT, downloadFailed, downloaded } from "../attempt";
-import { Button, ErrorMsg, SubSection, Switch } from "../components";
+import { Button, Callout, ErrorMsg, SubSection, Switch } from "../components";
 import { Gap, gapSummary } from "../placeholder";
 import { bundleHolds } from "../formats";
-import { DownloadPlan } from "../token";
+import { DownloadPlan, downloadPlan } from "../token";
 import { Sv } from "../sv";
 
 /** What is being generated, for whom, and whether it can be. */
@@ -31,8 +31,8 @@ interface BundleHandover {
   goToAgent: () => void;
   /** Service virtualization, read for whether to list mocks and the probe scheme. */
   sv: Sv;
-  /** A preview that did not render: then there is no bundle to download. The
-   *  preview pane shows the message. */
+  /** A preview that did not render: then there is no bundle to download, and
+   *  this panel says why beside the disabled button. */
   genErr: string | null;
   /** Every field the bundle carries a marker for (placeholder.gaps), in fill-in
    *  order. Never a reason the download is disabled. */
@@ -108,29 +108,49 @@ export function DownloadPanel(p: DownloadPanelProps) {
   const { api, bundle, credential, attempt, report, watch } = p;
   // Local: whether the list is open is a fact about this view.
   const [gapsOpen, setGapsOpen] = useState(false);
+  // The zip request in flight, so a slow one shows and cannot be sent twice.
+  const [fetching, setFetching] = useState(false);
   const { facts, shipId, options, format, sv } = bundle;
   const { plan } = credential;
   // Only a missing bundle disables download: no facts, facts still being read,
   // no agent, or a preview that failed. Blank fields are markers, and the
   // configurations generate() refuses arrive as genErr.
   const ready = !!facts && !bundle.reading && !!shipId && !bundle.genErr;
+  // Said under the button, so a greyed Download is never unexplained.
+  const refused = !bundle.reading && bundle.genErr
+    ? `The bundle cannot be generated: ${bundle.genErr}` : null;
+  const waiting = ready || bundle.reading || refused ? null
+    : "Finish step 1 first: the bundle needs a location and an agent.";
   return (
             <div className="space-y-3">
               <div className="flex gap-2 items-center">
-                <Button disabled={!ready} busy={bundle.reading}
+                <Button disabled={!ready} busy={bundle.reading || fetching}
                   onClick={() => {
                     report(NO_ATTEMPT);
+                    setFetching(true);
                     api.downloadZip(facts!, { ...options, ship_id: shipId },
                                     plan.request)
                       .then((t) => report(downloaded(t)))
-                      .catch((e) => report(downloadFailed(String(e.message))));
+                      .catch((e) => report(downloadFailed(String(e.message))))
+                      .finally(() => setFetching(false));
                   }}>
                   ⬇ Download bundle (.zip)
                 </Button>
-                <span className="text-xs text-slate-400">
+                <span className="text-xs text-slate-500">
                   {bundleHolds(format, options)}. It carries {plan.hint}.
                 </span>
               </div>
+              <ErrorMsg msg={refused} />
+              {waiting && <p className="text-xs text-amber-700 mt-1.5">{waiting}</p>}
+              {attempt.token && (
+                <Callout tone="emerald" className="text-xs" >
+                  <span role="status">
+                    Downloaded. The bundle carries{" "}
+                    {downloadPlan(attempt.token, false).hint}. Its README says how
+                    to apply it.
+                  </span>
+                </Callout>
+              )}
               {/* The markers the bundle carries, one row each, folded. Not
                   amber: they are expected. Collapsible only when non-empty. */}
               {bundle.gaps.length === 0 ? (
@@ -162,10 +182,10 @@ export function DownloadPanel(p: DownloadPanelProps) {
                 {!watch.available ? (
                   /* Watching needs the API key this mode does without. */
                   <p className="text-xs text-slate-500">
-                    Agent status needs an API key — switch to
-                    {" "}<b>Connect to BlazeMeter</b> above to watch this agent
-                    come online, or check Settings → Private Locations in
-                    BlazeMeter after applying.
+                    To watch this agent come online here, choose
+                    {" "}<b>Connect to BlazeMeter</b> on step 1. Otherwise check
+                    Settings → Private Locations in BlazeMeter after you apply
+                    the bundle.
                   </p>
                 ) : (
                 <>
