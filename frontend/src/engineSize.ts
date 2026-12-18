@@ -188,7 +188,7 @@ export function sizeStatement(
   if (!location) {
     return {
       kind: "noLocation", cpu, mem,
-      text: `Engines run at ${size} per engine, the documented default. A `
+      text: `Engines run at ${size} per engine, BlazeMeter's minimum. A `
         + "location whose engine requests are above that sizes its bundles "
         + "to match; nothing here can read one, so check them in BlazeMeter.",
     };
@@ -205,8 +205,8 @@ export function sizeStatement(
   return {
     kind: "default", cpu, mem,
     text: lowText
-      ? `Engines run at ${size} per engine, the documented default. ${lowText}`
-      : `Engines run at ${size} per engine, the documented default. Engines `
+      ? `Engines run at ${size} per engine, BlazeMeter's minimum. ${lowText}`
+      : `Engines run at ${size} per engine, BlazeMeter's minimum. Engines `
         + "request the same, so each is placed on a node with room for it.",
   };
 }

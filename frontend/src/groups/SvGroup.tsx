@@ -63,7 +63,7 @@ export function SvGroup(props: {
             ? `Service type must be CLUSTERIP for this backend — crane writes the
                Service's nodePort into the ${sv.rbac?.creates ?? "published object"},
                which nothing reaches the ingress on, so the endpoint never serves.
-               Change it under Security & RBAC, or pick nginx or openshift.`
+               Change it under Security & RBAC, or pick NGINX or OpenShift Route.`
             : "Domain and TLS secret are both required — without them crane crash-loops on “TLS secret name is empty”."}
         </p>
       )}

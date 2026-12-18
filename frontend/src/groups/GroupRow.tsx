@@ -44,7 +44,7 @@ export function GroupRow(props: {
               </span>
             )}
           </p>
-          <p className={`text-2xs truncate ${declined ? "text-amber-700" : "text-slate-400"}`}>
+          <p className={`text-2xs ${declined ? "text-amber-700" : "text-slate-500"}`}>
             {hint}
           </p>
         </div>

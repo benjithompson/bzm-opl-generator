@@ -127,7 +127,7 @@ export function Sizing(props: {
                   {plan.peak.cpu} vCPU / {plan.peak.memory}
                 </span> total
               </span>
-            ) : <span className="text-amber-700">not sized yet</span>}
+            ) : <span className="text-slate-500">not sized yet (optional)</span>}
           </p>
         </div>
         <Button kind="ghost" onClick={() => setOpen(!open)}>
@@ -368,7 +368,7 @@ function SavedSizings(props: {
       {/* The hint sits under the whole row, so the two controls stay aligned. */}
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Saved sizings">
-          <select className={inputCls} value=""
+          <select className={inputCls} value={exists ? name.trim() : ""}
             onChange={(e) => {
               const picked = sizingNamed(saved, e.target.value);
               if (picked) { props.setInputs(picked); props.setName(e.target.value); }
@@ -384,7 +384,7 @@ function SavedSizings(props: {
         <div className="flex gap-2 pb-0.5">
           <Button kind="ghost" disabled={!name.trim()}
             onClick={() => props.setSaved(save(saved, name, props.inputs))}>
-            Save
+            {exists ? "Replace" : "Save"}
           </Button>
           <Button kind="ghost" disabled={!exists}
             onClick={() => { props.setSaved(remove(saved, name.trim()));
@@ -393,7 +393,7 @@ function SavedSizings(props: {
           </Button>
         </div>
       </div>
-      <p className="text-2xs text-slate-400">
+      <p className="text-2xs text-slate-500">
         Starting points, not recommendations — picking one fills the fields below.
       </p>
     </div>

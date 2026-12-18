@@ -318,7 +318,7 @@ test("an SV location seeds a backend into the bundle, once, on whichever format"
 
     // The row says the location is what demands it...
     fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
-    expect(await screen.findByText(/this location runs mockServices/)).toBeTruthy();
+    expect(await screen.findByText(/this location runs Service Virtualization/)).toBeTruthy();
 
     // ...and every format is offered.
     for (const name of [/Kubernetes manifests/, /Helm chart/, /Docker/]) {
@@ -416,7 +416,7 @@ test("a functionality a manually entered identity was not declared to run has "
 
     // The undeclared card offers no switches.
     expect(card("mockServices").queryByRole("switch")).toBeNull();
-    expect(card("mockServices").getByText(/tick/)).toBeTruthy();
+    expect(card("mockServices").getByText(/Tick/)).toBeTruthy();
     // ...while the declared one states the default engine size.
     expect(card("performance").getByText(/2 CPU \/ 8Gi/)).toBeTruthy();
 
@@ -1240,7 +1240,7 @@ test("a location holding no engine requests is stated as the default, never blan
     // Always an effective size on screen -- the documented default here --
     // with the location named as the place that changes it.
     const note = await screen.findByText(/2 CPU \/ 8Gi/);
-    expect(note.textContent).toContain("default");
+    expect(note.textContent).toContain("minimum");
     expect(note.textContent).toContain("Engines request the same");
   });
 
@@ -1394,8 +1394,8 @@ test("the header names all three formats", async () => {
   render(<App api={unconnected({})} />);
   const sub = await screen.findByText(/private-location agents/);
   expect(sub.textContent).toMatch(/manifests/);
-  expect(sub.textContent).toMatch(/helm-crane values/);
-  expect(sub.textContent).toMatch(/docker run script/);
+  expect(sub.textContent).toMatch(/helm-crane chart/);
+  expect(sub.textContent).toMatch(/Docker/);
 });
 
 // -- step 1: the two lists, and the forms that write to the account -----------
@@ -1489,7 +1489,7 @@ test("a long list is filtered, and the row picked is the one whose facts are rea
     // ...and a query nothing matches says so, rather than showing an empty box
     // that reads like an empty workspace.
     fireEvent.change(box, { target: { value: "zzz" } });
-    expect(screen.getByText("no locations match")).toBeTruthy();
+    expect(screen.getByText("no locations match the filter")).toBeTruthy();
   });
 
 // -- Refresh -----------------------------------------------------------------
@@ -1587,8 +1587,10 @@ test("creating a location sends what the form holds, and selects what comes back
     // chosen at the foot of the drawer and this is a write into it.
     const name = await screen.findByLabelText(/^Name \(created in workspace/);
     fireEvent.change(name, { target: { value: "Frankfurt" } });
-    fireEvent.change(screen.getByLabelText(/^Slots/), { target: { value: "4" } });
-    fireEvent.change(screen.getByLabelText(/^Threads per engine/),
+    // The sizing card above has its own virtual-users field.
+    const form = within(name.closest(".bg-slate-50") as HTMLElement);
+    fireEvent.change(form.getByLabelText(/^Engines per agent/), { target: { value: "4" } });
+    fireEvent.change(form.getByLabelText(/^Virtual users per engine/),
                      { target: { value: "250" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
@@ -1637,7 +1639,7 @@ test("a GUI Functional location says its slot minimum before Create is pressed",
 
     // Typing the number the form asked for clears it, and nothing raised it
     // on anybody's behalf: what is sent is what is on screen.
-    fireEvent.change(screen.getByLabelText(/^Slots/), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText(/^Engines per agent/), { target: { value: "2" } });
     expect(screen.queryByText(/Parallel engine runs/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(created.length).toBe(1));
@@ -1661,7 +1663,7 @@ test("creating an agent in an empty location keeps the credential it is issued w
     // A location with no agents opens on the create form: there is nothing to
     // pick, so there is no list to offer first.
     expect(await screen.findByText(/has no agents yet/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Name"),
+    fireEvent.change(screen.getByLabelText(/^Name/),
                      { target: { value: "k8s-prod" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
@@ -1718,7 +1720,7 @@ test("an agent this app created keeps its credential across a refresh",
 
     render(<App api={api} />);
     fireEvent.click(await screen.findByText("Empty"));
-    fireEvent.change(await screen.findByLabelText("Name"),
+    fireEvent.change(await screen.findByLabelText(/^Name/),
                      { target: { value: "k8s-prod" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(
@@ -2277,7 +2279,7 @@ test("manual facts take seconds: the page says it is reading, holds the download
   expect(screen.getByRole("note").textContent).toBe(PINNED_NEWEST_WARNING);
 
   // The token is not in the request, so typing it reads nothing again.
-  fireEvent.change(screen.getByLabelText(/^Auth token/),
+  fireEvent.change(screen.getByLabelText(/^AUTH_TOKEN/),
                    { target: { value: "a".repeat(64) } });
   await new Promise((r) => setTimeout(r, 400));
   expect(bodies).toHaveLength(1);
@@ -2310,7 +2312,7 @@ test("the empty identity boxes show the marker the bundle will carry",
       .getAttribute("placeholder")).toBe(marker("harbor_id"));
     expect(screen.getByLabelText(/^Agent ID/)
       .getAttribute("placeholder")).toBe(marker("ship_id"));
-    expect(screen.getByLabelText(/^Auth token/)
+    expect(screen.getByLabelText(/^AUTH_TOKEN/)
       .getAttribute("placeholder")).toBe(marker("auth_token"));
   });
 
@@ -2775,7 +2777,7 @@ test("with no key connected, step 1 still makes a sizing", async () => {
 
   // The card is on screen before anything is connected, and says it has no
   // answer yet rather than hiding until it does.
-  expect(await screen.findByText("not sized yet")).toBeTruthy();
+  expect(await screen.findByText("not sized yet (optional)")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   fireEvent.change(await screen.findByLabelText(/^Virtual users\*/),
                    { target: { value: "5000" } });
@@ -2835,7 +2837,7 @@ test("a sizing nothing can size is the server's reason, never a node count",
 
     expect(await screen.findByText("nothing measured here")).toBeTruthy();
     // ...and the header still says there is no answer, rather than an old one.
-    expect(screen.getByText("not sized yet")).toBeTruthy();
+    expect(screen.getByText("not sized yet (optional)")).toBeTruthy();
   });
 
 test("a sizing saved under a name survives a refresh, and picking it fills the fields",
@@ -2975,7 +2977,7 @@ test("a location nobody needs to change still has a way on", async () => {
   // The location folds away and the agents open.
   await waitFor(() =>
     expect(screen.queryByRole("region", { name: "Perf settings" })).toBeNull());
-  expect(screen.getByRole("button", { name: /agent-1/ })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /agent-1/ }).length).toBeGreaterThan(0);
   // ...and it reached the account for none of it. Confirm is not a write.
   expect(sent).toEqual([]);
 });
@@ -2999,7 +3001,7 @@ test("Next waits for both confirmations, and a changed agent withdraws one",
     fireEvent.click(within(settings).getByRole("button", { name: "Confirm" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "Perf settings" })).toBeNull());
-    expect(screen.getByText(/fill in the agent details/)).toBeTruthy();
+    expect(screen.getByText(/pick or create an agent/)).toBeTruthy();
     expect(next().disabled).toBe(true);
 
     // Chosen, and now it is the confirmation that is outstanding -- the block
@@ -3156,4 +3158,36 @@ test("connected, the images view reads the location selected for the bundle",
     expect(await screen.findByRole("heading",
       { name: "Images for location Berlin (read from your account)" })).toBeTruthy();
     expect(asked[asked.length - 1]).toBe("h-berlin");
+  });
+
+test("the output format moves with the arrow keys, and Tab stops on the chosen one",
+  async () => {
+    render(<App api={accountOf([loc("h-0", "Dublin",
+      [{ id: "s-1", name: "agent-1", state: "IDLE" }])])} />);
+    fireEvent.click(await screen.findByText("Dublin"));
+    fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
+    const manifests = await screen.findByRole("radio", { name: /Kubernetes manifests/ });
+    const helm = screen.getByRole("radio", { name: /Helm chart/ });
+    expect(manifests.tabIndex).toBe(0);
+    expect(helm.tabIndex).toBe(-1);
+    fireEvent.keyDown(manifests, { key: "ArrowRight" });
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: /Helm chart/ })
+        .getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByRole("radio", { name: /Helm chart/ }).tabIndex).toBe(0);
+  });
+
+test("a refused bundle says why under the greyed Download, not only in the closed preview",
+  async () => {
+    render(<App api={accountOf([loc("h-0", "Dublin",
+      [{ id: "s-1", name: "agent-1", state: "IDLE" }])], {
+      generate: async () => { throw new Error("sv_subdomain is not a DNS name"); },
+    })} />);
+    fireEvent.click(await screen.findByText("Dublin"));
+    fireEvent.click(await screen.findByRole("button", { name: /agent-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Download & verify/ }));
+    expect(await screen.findByText(
+      "The bundle cannot be generated: sv_subdomain is not a DNS name")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>(
+      "button", { name: /Download bundle/ }).disabled).toBe(true);
   });

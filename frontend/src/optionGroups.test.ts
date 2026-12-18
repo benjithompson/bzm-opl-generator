@@ -718,20 +718,20 @@ describe("configureBlockedBy", () => {
   it("names the group by the title on its own row", () => {
     // The sentence names the rows by their titles.
     expect(configureBlockedBy({}, [GROUP_BY_ID.sv, GROUP_BY_ID.ca]))
-      .toBe(`${GROUP_BY_ID.sv.title} and ${GROUP_BY_ID.ca.title} first`);
+      .toBe(`finish ${GROUP_BY_ID.sv.title} and ${GROUP_BY_ID.ca.title} first`);
   });
 
   it("names an environment variable no process could read", () => {
     // A bad name, unlike a blank field, still blocks.
     expect(configureBlockedBy({ extra_env: { "not a name": "v" } }, []))
-      .toBe("the environment variables first");
+      .toBe("finish the environment variables first");
   });
 
   it("joins three the way a sentence does", () => {
     expect(configureBlockedBy(
       { extra_env: { "not a name": "v" } },
       [GROUP_BY_ID.sv, GROUP_BY_ID.ca],
-    )).toBe(`${GROUP_BY_ID.sv.title}, ${GROUP_BY_ID.ca.title} `
+    )).toBe(`finish ${GROUP_BY_ID.sv.title}, ${GROUP_BY_ID.ca.title} `
       + "and the environment variables first");
   });
 });

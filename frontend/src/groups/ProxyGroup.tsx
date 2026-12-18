@@ -1,4 +1,4 @@
-import { Field, TextInput } from "../components";
+import { Field, SecretInput, TextInput } from "../components";
 
 /** HTTP(S) proxy: the whole group is one `proxy` object, set a field at a time. */
 export function ProxyGroup(props: {
@@ -24,7 +24,7 @@ export function ProxyGroup(props: {
             onChange={(v) => onField("username", v)} />
         </Field>
         <Field label="Password">
-          <TextInput mono value={String(proxy.password ?? "")}
+          <SecretInput value={String(proxy.password ?? "")}
             onChange={(v) => onField("password", v)} />
         </Field>
       </div>

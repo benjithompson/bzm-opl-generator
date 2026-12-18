@@ -156,7 +156,7 @@ describe("sizeStatement", () => {
     const s = stated(null, null, { overrideCPU: null, overrideMemory: null });
     expect(s.kind).toBe("default");
     expect(s.text).toContain("2 CPU / 8Gi");
-    expect(s.text).toContain("default");
+    expect(s.text).toContain("minimum");
     expect(s.text).toContain("Engines request the same");
     plain(s.text);
   });

@@ -47,7 +47,7 @@ export function ManualSource(props: {
       </Field>
 
       {/* Masked, like the connected token field. */}
-      <Field label="Auth token"
+      <Field label="AUTH_TOKEN"
         hint="AUTH_TOKEN in the install command. Anyone holding it can register as this agent.">
         <SecretInput placeholder={marker(TOKEN.key)}
           value={props.authToken} onChange={(v) => props.onAuthToken(tidy(v))} />
