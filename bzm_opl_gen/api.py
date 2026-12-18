@@ -283,7 +283,7 @@ scenarios:
         return self.delete(f"/tests/{test_id}")
 
     def master_summary(self, master_id):
-        """Aggregate report for the run -- how many samples the engine actually
+        """Aggregate report for the run -- how many samples the engine
         produced. 'ENDED' alone does not distinguish real work from no work."""
         return self.get(f"/masters/{master_id}/reports/main/summary")
 

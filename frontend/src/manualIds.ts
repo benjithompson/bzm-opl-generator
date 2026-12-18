@@ -1,4 +1,5 @@
-// The shape a hand-typed harbor id, ship id and AUTH_TOKEN must have: ids are
+// The shape a hand-typed location id (harbor_id), agent id (ship_id) and
+// AUTH_TOKEN must have: ids are
 // 24 hex characters (Mongo ObjectIds) and the token 64. A truncated paste would
 // otherwise build a bundle that applies and never joins anything. Only the
 // shape is checked; whether an id exists only the account can say.
@@ -12,8 +13,8 @@ export interface IdRule {
   key: string;
 }
 
-export const HARBOR: IdRule = { label: "Harbor ID", length: 24, key: "harbor_id" };
-export const SHIP: IdRule = { label: "Ship ID", length: 24, key: "ship_id" };
+export const HARBOR: IdRule = { label: "Location ID", length: 24, key: "harbor_id" };
+export const SHIP: IdRule = { label: "Agent ID", length: 24, key: "ship_id" };
 export const TOKEN: IdRule = { label: "Auth token", length: 64, key: "auth_token" };
 
 /** What is wrong with `value`, or null. Blank is never a complaint here;

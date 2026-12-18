@@ -490,7 +490,7 @@ def test_livetest_mints_one_credential_for_a_whole_run(monkeypatch, tmp_path):
     regenerate, manifests, exit = _livetest(monkeypatch, tmp_path, c)
     assert exit.code == 0
     for overlay in ({"ca_bundle": None}, {"ca_bundle": "PEM"},
-                    {"engine_cpu_limit": "1"}, {}):
+                    {"engine_cpu_limit": "4"}, {}):
         regenerate(overlay)
     assert [(name, ship) for name, _, ship in c.calls] == [("auth_token", SHIP)]
     assert "TOKEN-FROM-API" in (manifests / "bzm_secret.yaml").read_text()

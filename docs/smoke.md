@@ -20,8 +20,8 @@ bzm-opl-gen smoke --api-key api-key.json -n <namespace> --json
 |---|---|---|
 | `--api-key` | the environment, then the saved key | the BlazeMeter API key file |
 | `-n`, `--namespace` | required | the namespace the agent was deployed to |
-| `--harbor-id` | read from the deployed ConfigMap | the location id |
-| `--ship-id` | read from the deployed ConfigMap | the agent id |
+| `--harbor-id` | read from the deployed agent | the location id |
+| `--ship-id` | read from the deployed agent | the agent id |
 | `--run-test` | off | a test id. Starts that test and checks the engine crane creates for it |
 | `--engine-timeout` | `420` | with `--run-test`: seconds to wait for the engine pod |
 | `--timeout` | `900` | with `--run-test`: seconds to wait for the run to end before it is stopped |
@@ -29,8 +29,8 @@ bzm-opl-gen smoke --api-key api-key.json -n <namespace> --json
 
 `smoke` uses `oc` if it is installed, else `kubectl`, with the current context.
 It needs `get` and `list` on `deployments`, `pods` and `configmaps` in the
-namespace, and `get` on the agent's Secret. From the Secret it reads the key
-names only, never the values. To count the certificates in the CA bundle inside
+namespace, and `get` on each Secret crane reads. From a Secret it reads the
+key names only, never the values. To count the certificates in the CA bundle inside
 the crane pod it needs `create` on `pods/exec`. A read that the cluster refuses
 is reported as `UNREAD`, never as a failure.
 
@@ -42,9 +42,9 @@ is reported as `UNREAD`, never as a failure.
 |---|---|
 | `crane-deployment` | the crane Deployment has all its replicas ready |
 | `crane-pod` | the crane pod is running and ready. A pod that restarted and recovered is a `WARN`, with the reason of the last exit |
-| `configmap` | the ConfigMap crane reads is in the namespace |
-| `credential` | the Secret crane reads holds `AUTH_TOKEN`. A token in the ConfigMap is a `WARN`: anyone who may read ConfigMaps can read it |
-| `agent-ids` | the location and agent ids are known. They are read from the ConfigMap when you do not give them. Ids you give that do not match the deployed agent are a `FAIL`, and the report then checks the deployed agent |
+| `configmap` | the ConfigMap crane reads is in the namespace. An agent that sets its variables inline in the Deployment (BlazeMeter's `helm-crane` chart, or BlazeMeter's kubectl manifest) names no ConfigMap, and passes |
+| `credential` | the Secret crane reads holds `AUTH_TOKEN`, and every key that crane's env reads from a Secret is there. A token in the ConfigMap or written inline in the Deployment is a `WARN`: anyone who may read ConfigMaps or Deployments can read it |
+| `agent-ids` | the location and agent ids are known. They are read from crane's variables, else from the Deployment's `harbor_id` and `ship_id` labels, when you do not give them. Ids you give that do not match the deployed agent are a `FAIL`, and the report then checks the deployed agent |
 
 ### 2. The agent in BlazeMeter
 
@@ -55,12 +55,16 @@ is reported as `UNREAD`, never as a failure.
 
 ### 3. The configuration crane runs with
 
+Crane's variables are the ConfigMap's data with the Deployment's inline `env`
+over it, as Kubernetes merges them. A variable that a Secret supplies is not
+read.
+
 | check | passes when |
 |---|---|
-| `engine-sizing` | the ConfigMap sets `KUBERNETES_RESOURCES_LIMITS_CPU` and `_MEMORY`, and `KUBERNETES_RESOURCES_DEFAULT_CPU` and `_MEM` equal to them. Then every engine requests what it is limited to (QoS `Guaranteed`) |
-| `engine-overrides` | the location's `overrideCPU` and `overrideMemory` are not set, or equal the limits. When set, they replace the engine requests |
+| `engine-sizing` | crane's variables set `KUBERNETES_RESOURCES_LIMITS_CPU` and `_MEMORY`, and `KUBERNETES_RESOURCES_DEFAULT_CPU` and `_MEM` equal to them, at 2 CPU and 8Gi or more. Then every engine requests what it is limited to (QoS `Guaranteed`). Below 2 CPU or 8Gi is a `FAIL`: BlazeMeter needs that much per engine |
+| `engine-overrides` | the location's `overrideCPU` and `overrideMemory` are not set, or equal the limits, or `KUBERNETES_RESOURCES_ALLOCATION_MODE` is `LIMITS`. In any other mode they replace the engine requests, and a value below 2 CPU or 8192 MB is a `FAIL` |
 | `ca-trust` | no CA bundle is configured, or the bundle is mounted in crane, holds certificates, and reaches the engines through `KUBERNETES_CA_BUNDLE_MOUNT` |
-| `proxy` | no proxy is configured, or `NO_PROXY` names `kubernetes.default` and the proxy credentials are not in the ConfigMap. Credentials are never printed |
+| `proxy` | no proxy is configured, or `NO_PROXY` names `kubernetes.default` and the proxy credentials are not in the ConfigMap or the Deployment. Credentials are never printed |
 | `registry` | the images come from BlazeMeter's registry, or from your registry with `IMAGE_OVERRIDES` naming every image the location uses |
 
 ### 4. One real engine run (`--run-test`)
@@ -85,7 +89,7 @@ stage then shows `SKIP`.
 |---|---|
 | `test-target` | the test runs on this location |
 | `engine-pod` | crane creates an engine pod within `--engine-timeout` |
-| `engine-size` | the engine's limits are the ones in the ConfigMap |
+| `engine-size` | the engine's limits are the ones in crane's variables |
 | `engine-qos` | the engine's QoS class is `Guaranteed`: its requests equal its limits |
 | `engine-config` | the engine image comes from your registry (with a private registry), and the CA bundle and `HTTPS_PROXY` reach the engine where they are configured |
 | `engine-heap` | the JVM heap is under the memory limit and more than half of it. Outside that range it is a `WARN`. When the pod spec sets no `-Xmx`, the heap is read from the JMeter process while the run is under way: Taurus sets it there (measured: `-Xmx6656m` in an 8Gi engine). A run that ends before JMeter is read leaves it `UNREAD` |

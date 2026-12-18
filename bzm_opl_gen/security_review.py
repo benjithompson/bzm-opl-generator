@@ -18,19 +18,20 @@ from .bundle_names import (APPLY_ORDER, CHART_DIR, CONFIGMAP_FILE, CONFIGMAP_NAM
                            DOCKER_ENV_FILE, DOCKER_RUN_FILE, HELM_VALUES_FILE,
                            IMAGES_FILE, MIRROR_SCRIPT_FILE,
                            PROFILE_FILE, SECRET_FILE, docker_container_name)
-from .bundle_options import (cli, engine_request_quantities, engine_size,
+from .bundle_options import (cli, crane_engine_requests, engine_size,
                              engines_per_node, ignored_options, is_openshift,
-                             service_account)
+                             location_sets_requests, service_account)
 from .ca_trust import CA_MODES, CA_MOUNT_PATH, MODE_OPTION, ca_cfg
 from .footprint import (API_BASE, CRANE_CPU_LIMIT, CRANE_CPU_REQUEST,
                         CRANE_EPHEMERAL_STORAGE, CRANE_MEM_LIMIT,
                         CRANE_MEM_REQUEST, ENGINE_DISK_GB, ENGINE_TMP_GB,
-                        ENGINE_UPLOAD_HOSTS, NODE_OVERHEAD_CPU,
-                        NODE_OVERHEAD_MEM, engine_requests)
+                        DOCUMENTED_HOSTS, ENGINE_UPLOAD_HOSTS,
+                        NODE_OVERHEAD_CPU,
+                        NODE_OVERHEAD_MEM)
 from .image_catalog import (cell, functionality_cell, location_rows,
                             security_note)
 from .image_registry import crane_image
-from .markers import MARKER_RE, helm_token_at_install
+from .markers import MARKER_RE
 from .quantity import format_cpu, format_memory, parse_cpu, parse_memory
 from .readme_parts import sizing_vocab
 from .render_docker import (DOCKER_CA_PATH, DOCKER_MOUNTS, DOCKER_NETWORK,
@@ -187,6 +188,16 @@ def data_line(body, key):
     return m.group(1).strip() if m else None
 
 
+def agent_var_line(files, key):
+    """`KEY: value` for one of crane's variables, from the ConfigMap or from
+    the Deployment's inline env, or None."""
+    if CONFIGMAP_FILE in files:
+        return data_line(files[CONFIGMAP_FILE], key)
+    m = re.search(rf"^\s+- name: {re.escape(key)}\n\s+value: (.*)$",
+                  files.get(DEPLOYMENT_FILE, ""), re.M)
+    return f"{key}: {m.group(1).strip()}" if m else None
+
+
 
 # -- text helpers ----------------------------------------------------------------
 
@@ -322,9 +333,9 @@ def _what_runs_cluster(facts, o, files):
                    + _table(("Kind", "Name", "Namespace", "File"), rows))
     else:
         listing = _para(
-            f"The chart applies the same objects as the manifests format. "
-            f"`helm template crane ./{CHART_DIR} -f {HELM_VALUES_FILE}` prints "
-            f"them with their names.")
+            f"The objects come from BlazeMeter's helm-crane chart. "
+            f"`helm template crane ./{CHART_DIR} -n {show(o['namespace'])} "
+            f"-f {HELM_VALUES_FILE}` prints them.")
     return (f"\n## What runs\n\n{_bullets(items)}\n"
             f"{_functionality_bullets(facts)}\n\n{listing}\n")
 
@@ -411,11 +422,14 @@ def _inbound_cluster(facts, o, files):
     if probe:
         items.append(f"Crane listens on port {probe.group(1)} in its pod, for "
                      f"the kubelet's health probes.")
+    line = agent_var_line(files, "KUBERNETES_SERVICE_USE_TYPE")
+    kind = line.split(":", 1)[1].strip().strip("\"'") if line else "NODEPORT"
     items.append(
-        f"The Services crane creates for its pods are of type "
-        f"`{o['service_type']}` (`KUBERNETES_SERVICE_USE_TYPE`). "
+        f"The Services crane creates for its pods are of type `{kind}` "
+        f"(`KUBERNETES_SERVICE_USE_TYPE`"
+        + ("" if line else ", crane's default") + "). "
         + ("They are reachable only inside the cluster."
-           if o["service_type"] == "CLUSTERIP" else
+           if kind == "CLUSTERIP" else
            "Each one also opens a port on every node."))
     sv = sv_cfg(facts, o)
     if sv:
@@ -456,6 +470,12 @@ def _network(facts, o, files):
     inbound = _inbound_docker(o) if docker else _inbound_cluster(facts, o, files)
     sut = _para("Engines also connect to the systems your tests target. Those "
                 "hosts come from your test scripts, not from this bundle.")
+    seen = {_host_port(API_BASE)[0], *ENGINE_UPLOAD_HOSTS}
+    more = ", ".join(f"`{h}`" for h in DOCUMENTED_HOSTS if h not in seen)
+    sut += "\n\n" + _para(
+        f"BlazeMeter's network requirements also name {more}, all on port "
+        "443. A firewall that allows hosts by name must allow them too. The "
+        "table lists the hosts a performance run was seen to use.")
     return f"""
 ## Network
 
@@ -519,8 +539,10 @@ def _rbac_section(o, files):
         name = "" if helm else f" {_code(role['name'])}"
         if role["kind"] == "ClusterRole":
             head = f"### ClusterRole{name} (cluster-wide)"
-            use = (f"Optional (`cluster_rbac`). Bound to the ServiceAccount "
-                   f"{_code(sa)} in {_code(ns)}.")
+            use = ((f"The helm-crane chart always creates it. Bound to the "
+                    f"ServiceAccount {_code(sa)} in {_code(ns)}.") if helm else
+                   (f"Optional (`cluster_rbac`). Bound to the ServiceAccount "
+                    f"{_code(sa)} in {_code(ns)}."))
         else:
             head = f"### Role{name} (namespace {_code(ns)})"
             use = (f"Crane's own permissions, bound to the ServiceAccount "
@@ -560,10 +582,9 @@ def _pod_security(o, files):
               else [""] * len(contexts))
     shown = "\n".join(f"{label}\n{ctx}".strip() for label, ctx in
                       zip(labels, contexts))
-    cm = files[CONFIGMAP_FILE]
-    keys = [line for line in (data_line(cm, "INHERIT_RUNNING_USER_AND_GROUP"),
-                              data_line(cm, "KUBERNETES_SECURITY_CONTEXT_CAP_JSON"))
-            if line]
+    keys = [line for line in (
+        agent_var_line(files, "INHERIT_RUNNING_USER_AND_GROUP"),
+        agent_var_line(files, "KUBERNETES_SECURITY_CONTEXT_CAP_JSON")) if line]
     if keys:
         engines = (_para("Engines and the other pods crane starts run as "
                          "crane's UID and GID, with every capability dropped. "
@@ -623,23 +644,27 @@ def _resources(facts, o):
             f"memory and {node['disk_gb']}GB of disk, plus crane. That "
             f"includes about {overhead} for the host itself.")
         return f"\n## Resources\n\n{text}\n"
-    req_cpu, req_mem = engine_requests(facts, engine_request_quantities(o))
+    overridden = location_sets_requests(facts, o)
+    req_cpu, req_mem = crane_engine_requests(facts, o)
     req_mem = format_memory(parse_memory(req_mem))
     ephem = "not set by this bundle"
     if o["engine_ephemeral_request_mb"] or o["engine_ephemeral_limit_mb"]:
         ephem = (f"request {o['engine_ephemeral_request_mb'] or 'not set'} MB, "
                  f"limit {o['engine_ephemeral_limit_mb'] or 'not set'} MB")
-    crane_ephem = o["crane_ephemeral_storage"] or CRANE_EPHEMERAL_STORAGE
+    crane_ephem = ("not set by this bundle"
+                   if "crane_ephemeral_storage" in ignored_options(o) else
+                   f"{o['crane_ephemeral_storage'] or CRANE_EPHEMERAL_STORAGE} "
+                   f"request and limit")
     table = _table(
         ("Pod", "CPU request", "CPU limit", "Memory request", "Memory limit",
          "Ephemeral storage"),
         [("Crane (one, always running)", CRANE_CPU_REQUEST, CRANE_CPU_LIMIT,
-          CRANE_MEM_REQUEST, CRANE_MEM_LIMIT, f"{crane_ephem} request and limit"),
+          CRANE_MEM_REQUEST, CRANE_MEM_LIMIT, crane_ephem),
          (f"Each {pod}", req_cpu, format_cpu(cpu), req_mem, format_memory(mem),
           ephem)])
     notes = [f"Crane applies one limits pair to every pod it creates. "
              f"BlazeMeter documents {disk} for each engine."]
-    if facts.get("override_cpu") or facts.get("override_memory"):
+    if overridden:
         notes.append("The engine requests come from this location's "
                      "`overrideCPU` / `overrideMemory` in BlazeMeter, which "
                      "replace the requests this bundle sets.")
@@ -684,14 +709,16 @@ def _secrets(facts, o, files):
                   f"certificate." for m in docker_file_mounts(o)
                   if m.option == "sv_tls_key"]
     else:
-        if o["output_format"] == "helm" and helm_token_at_install(o):
-            items.append("The AUTH_TOKEN is in no file of this bundle. It is "
-                         "passed at `helm install` with "
-                         "`--set-string authToken=...`.")
         for secret in objects(files.get(SECRET_FILE, "")):
             keys = ", ".join(f"`{k}`" for k in data_keys(secret["body"]))
             items.append(f"The Secret {_code(secret['name'])} holds {keys}.")
-        if "AUTH_TOKEN" in data_keys(files[CONFIGMAP_FILE]):
+        if o["output_format"] == "helm" and not o["use_secret"]:
+            items.append(
+                f"**The AUTH_TOKEN is in plain text in `{HELM_VALUES_FILE}` "
+                f"and in the crane Deployment's env**, because `use_secret` is "
+                f"off. Anyone who can read Deployments in "
+                f"{_code(o['namespace'])} can read it.")
+        elif "AUTH_TOKEN" in data_keys(files.get(CONFIGMAP_FILE, "")):
             items.append(
                 f"**The AUTH_TOKEN is in plain text in the ConfigMap "
                 f"`{CONFIGMAP_NAME}`**, because `use_secret` is off. Anyone "

@@ -137,7 +137,7 @@ BlankMount = collections.namedtuple("BlankMount", "mount path marker")
 def compose_blank_mounts(manifest_dir):
     """Mounted files that still carry a marker, and those that could not be read.
 
-    A blank *file* option (sv_tls_key, sv_tls_cert, ca_bundle) puts the marker
+    A blank file option (sv_tls_key, sv_tls_cert, ca_bundle) puts the marker
     in the file's bytes, where neither compose_unset nor profile.json can see
     it. Each path resolves through its override variable exactly as the script
     does, since `compose up` inherits this environment and would mount the
@@ -242,7 +242,7 @@ def _profile_refusals(manifest_dir, ship_id, profile):
 
 
 def _compose_bundle_check(manifest_dir, harbor_id, ship_id, profile):
-    """bundle_check for a docker bundle, over the files it actually has."""
+    """bundle_check for a docker bundle, over the files it has."""
     refusals, notes = [], []
     path = compose_path(manifest_dir)
     if not os.path.exists(path):

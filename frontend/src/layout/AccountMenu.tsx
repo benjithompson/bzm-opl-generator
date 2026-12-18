@@ -1,8 +1,8 @@
 // The key, the account it can see and the workspace inside it, at the foot of
 // the nav drawer: they last the session, while an agent is chosen per bundle.
 // The menu opens upward and shows the workspace picker once an account is
-// chosen; connecting a new key is a modal. The paste form and its refusal are
-// kept here.
+// chosen. Connecting a key is a modal that step 1 can open too, so App holds
+// whether it is open; the paste form and its refusal stay here.
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Account, Workspace } from "../api";
@@ -30,6 +30,9 @@ interface ConnectProps {
   /** Resolves with the refusal to show, or null. */
   connect: (body: ConnectBody) => Promise<string | null>;
   connecting: boolean;
+  /** Whether the connect dialog is open. */
+  connectOpen: boolean;
+  setConnectOpen: (v: boolean) => void;
   /** The drawer is collapsed to a rail: show the status dot alone, the email
    *  as its tooltip. */
   collapsed?: boolean;
@@ -40,7 +43,7 @@ const GROW_MS = 200;
 
 export function AccountMenu(p: ConnectProps) {
   const [menu, setMenu] = useState(false);
-  const [form, setForm] = useState(false);
+  const { connectOpen: form, setConnectOpen: setForm } = p;
   const root = useRef<HTMLDivElement>(null);
   const connected = !!p.who;
   const [pasteId, setPasteId] = useState("");
@@ -70,7 +73,7 @@ export function AccountMenu(p: ConnectProps) {
   }, [menu]);
 
   // Close the form once the key is accepted.
-  useEffect(() => { if (connected) setForm(false); }, [connected]);
+  useEffect(() => { if (connected) setForm(false); }, [connected, setForm]);
 
   const pasted = !!(pasteId && pasteSecret);
   const account = p.accounts.find((a) => a.id === p.accountId) ?? null;

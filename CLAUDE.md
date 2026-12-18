@@ -1,7 +1,7 @@
 # Working on bzm-opl-gen
 
 Generates BlazeMeter OPL (private-location) bundles — Kubernetes/OpenShift
-manifests, a Helm chart, or a docker script + compose file — from a customer's
+manifests, values for BlazeMeter's helm-crane chart, or a docker script + compose file — from a customer's
 real account facts, and live-tests them. `README.md` is the user-facing doc;
 this file is what a session needs before touching the code. `CONTEXT.md` is the
 glossary: **functionality** (never "feature"), **agent** (never "ship", outside
@@ -13,7 +13,7 @@ needs). Read it before naming anything new.
 | Layer | Command | Notes |
 |---|---|---|
 | Offline | `.venv/bin/python -m pytest tests -q` | ~15s. Must end **`N passed`, nothing skipped** — install `pip install -e ".[dev]"`; `test_server`/`test_mcp` skip without fastapi/mcp and CI asserts the extras import. |
-| Helm parity | `python tests/helm_parity.py` | Renders option sets as manifests and as the chart and requires the same objects. Not pytest on purpose (needs the `helm` binary). Offline counterpart: `tests/test_helm.py`. Touch the chart or the manifests → add to both. |
+| Helm parity | `python tests/helm_parity.py` | Renders the vendored helm-crane chart with the generated values for each case and requires what `render_helm.objects()` models (crane's env, image, security contexts, RBAC, CA ConfigMap). Not pytest on purpose (needs the `helm` binary). Offline counterpart: `tests/test_helm.py`. Touch `render_helm` or update the chart → run both. |
 | Frontend | `cd frontend && npx vitest run && npx tsc --noEmit && npm run lint` | Node 22, as CI: under Node 26 `App.test.tsx` fails (its global `localStorage` hides jsdom's). Then `npm run build` — it rewrites `bzm_opl_gen/ui_dist` and its source fingerprint, which `tests/test_ui_build.py` checks. Commit the rebuilt `ui_dist` with any `frontend/` change. |
 | Live rig | `livetest` — see `LIVE_RIG.md` | 12–20 min, needs a cluster and an account. |
 
@@ -112,12 +112,16 @@ frontend/ (React)  →  bzm_opl_gen/ui_dist (committed build)
   `service_virt` imports lazily so `plan` stays light.
 - **The generator:** `generate()` is the entry point; `bundle_options` holds
   `DEFAULT_OPTIONS`, `IGNORED_BY_FORMAT` and option readers; one renderer per
-  format. The chart under `templates/helm/` is copied verbatim into every helm
-  bundle and restates generator rules in Go (`bzm-opl.svBackends`,
-  `bzm-opl.validate`, `MARKER_PATTERN`) — held equal by `test_helm` and parity.
-  `pyproject.toml` names chart dirs and `.helmignore` explicitly (package-data
-  globs don't recurse or match dotfiles); the release workflow asserts the
-  wheel carries them.
+  format. `--format helm` targets BlazeMeter's **helm-crane** chart, vendored
+  unchanged under `templates/helm-crane/` (Apache-2.0, see NOTICE) and copied
+  into every helm bundle with `crane-values.yaml` and `bzm_secret.yaml`.
+  Never edit the chart: work around its defects in the values
+  (`render_helm._chart_quoted`, the `.cer` CA names) and say so in
+  `docs/helm.md`. `render_helm.objects()` models what the chart installs, for
+  the security review; `helm_parity` holds the model to the chart. To move to a
+  newer chart, replace the directory and run parity. `pyproject.toml` names
+  chart dirs and `.helmignore` explicitly (package-data globs don't recurse or
+  match dotfiles); the release workflow asserts the wheel carries them.
 - **MCP server** (`mcp_server.py`) serves a session with no checkout: its tool
   descriptions, `INSTRUCTIONS` and `docs/*.md` are all the documentation there
   is. It never returns an AUTH_TOKEN (`reveal_token` is its own action), never
@@ -214,17 +218,22 @@ frontend/ (React)  →  bzm_opl_gen/ui_dist (committed build)
 - CA bundles can exceed kubectl's last-applied annotation cap; manifests over
   200KB apply `--server-side`.
 - `PATCH /tests/{id}` silently drops `executions` for a taurus-script test.
-- **Engines default to 2 CPU / 8Gi, requests equal to limits.** The default
-  lives in `footprint.ENGINE_DEFAULT_CPU/_MEM` and the chart's `_helpers.tpl`,
-  held equal by `test_helm`. Requests are the bundle's
+- **Engines are 2 CPU / 8Gi at least, requests equal to limits.** That is
+  BlazeMeter's per-engine requirement and the floor: `engine_size` refuses
+  less, `resolve_engine_limits` derives only larger sizes from a location, and
+  `update_location` refuses a lower override (`footprint.ENGINE_MIN_*`).
+  Manifests set `KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS`, which makes crane
+  take requests from the bundle, not from the location's overrides (read from
+  crane's code). helm-crane cannot set it, so a low override wins there and
+  every surface warns. Requests are the bundle's
   `KUBERNETES_RESOURCES_DEFAULT_CPU` and `_MEM` (memory integer MiB;
   `bundle_options.engine_request`) — missing from BlazeMeter's
   environment-variable page, but what BlazeMeter's own `helm-crane` chart writes
   for `resourcesExecutors.requests`. Measured on live engines: 1/4Gi and 2/8Gi
-  bundles gave requests equal to limits (QoS `Guaranteed`). A location's
-  `overrideCPU/overrideMemory`, when set, become the limits
-  (`resolve_engine_limits`) and replace the requests (measured: 1/4096 gave
-  requests {1, 4Gi}); unset everywhere, crane uses 250m/256Mi.
+  bundles gave requests equal to limits (QoS `Guaranteed`). Without LIMITS
+  mode a location's `overrideCPU/overrideMemory` replace the requests
+  (measured: 1/4096 gave requests {1, 4Gi}); unset everywhere, crane uses
+  250m/256Mi.
 - **With no `engineXmx`, the JMeter heap comes from BlazeMeter's run
   configuration** (`settings.env.JVM_ARGS` in the custom config the engine
   downloads), on the java command line inside the engine, never in the pod

@@ -14,9 +14,7 @@ from .service_virt import SV_INGRESS_TYPES
 REQUIRED_TEXT = {
     "namespace": lambda o: True,
     "service_account_name": lambda o: True,
-    # Not for a chart: its README passes the token with --set-string at install
-    # time, so an empty value is the recommended state.
-    "auth_token": lambda o: o.get("output_format") != "helm",
+    "auth_token": lambda o: True,
     # Without a subdomain a virtual service stalls at WAITING_FOR_DOMAIN, and
     # crane will not start without the TLS secret name even for HTTP.
     "sv_subdomain": lambda o: o.get("sv_ingress") in SV_INGRESS_TYPES,
@@ -64,7 +62,8 @@ def placeholder_options(o):
     for sub, v in (o.get("proxy") or {}).items():
         if is_placeholder(v):
             found.append(f"proxy.{sub}")
-    for name, v in (o.get("extra_env") or {}).items():
+    env = {} if "extra_env" in ignored_options(o) else o.get("extra_env") or {}
+    for name, v in env.items():
         if is_placeholder(v):
             found.append(f"extra_env.{name}")
     return sorted(found)

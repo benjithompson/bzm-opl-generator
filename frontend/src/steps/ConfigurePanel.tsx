@@ -44,7 +44,8 @@ interface ConfigurePanelProps {
   grpRequired: Partial<GroupFlags>;
   grpDeclined: Partial<GroupFlags>;
   /** The engine size as prose; it is set on the location, so nothing here
-   *  edits it. Null where the format has no limits (docker). */
+   *  edits it. Null where there is nothing to state, as on most docker
+   *  bundles, and before the engine minimum is read. */
   engineNote: string | null;
   flipGroup: (id: GroupId, on: boolean) => void;
   groupBody: Record<GroupId, ReactNode>;

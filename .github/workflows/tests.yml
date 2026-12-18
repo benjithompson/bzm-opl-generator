@@ -100,14 +100,14 @@ jobs:
           python -m bzm_opl_gen generate --format helm \
               --facts examples/facts.example.json \
               --namespace ci-demo -o "$RUNNER_TEMP/chart"
-          test -s "$RUNNER_TEMP/chart/bzm-opl-values.yaml"
-          test -s "$RUNNER_TEMP/chart/helm/templates/deployment.yaml"
-          test -s "$RUNNER_TEMP/chart/helm/.helmignore"
+          test -s "$RUNNER_TEMP/chart/crane-values.yaml"
+          test -s "$RUNNER_TEMP/chart/helm-crane/templates/crane.yaml"
+          test -s "$RUNNER_TEMP/chart/helm-crane/templates/tests/testhook.yaml"
+          test -s "$RUNNER_TEMP/chart/helm-crane/.helmignore"
 
-  # `--format helm` renders the same objects as `--format manifests`. Its own
-  # job because it is the one check that needs the helm binary, and the offline
-  # suite must not: a suite that skips when a tool is missing reports a clean
-  # pass having tested nothing (the fastapi lesson, one job up).
+  # The helm-crane chart, given the values `--format helm` writes, renders
+  # what tests/helm_parity.py expects. Its own job: it needs the helm binary,
+  # and the offline suite must not depend on one.
   helm:
     runs-on: ${{ (github.event_name == 'pull_request' && !github.event.repository.private) && 'ubuntu-latest' || (vars.RUNNER_LABELS || 'ubuntu-latest') }}
     steps:
@@ -119,12 +119,7 @@ jobs:
 
       - run: pip install -e ".[dev]"
 
-      - name: the chart lints on its own
-        run: |
-          helm lint --strict bzm_opl_gen/templates/helm \
-              --set harborId=h --set shipId=s --set-string authToken=t
-
-      - name: helm and manifests render the same objects
+      - name: the values and the chart render the expected objects
         run: python tests/helm_parity.py
 
   # `compose.yaml` is a file compose will actually take. Its own job for the

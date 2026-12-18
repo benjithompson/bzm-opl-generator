@@ -9,6 +9,7 @@ import {
 import { Attempt, NO_ATTEMPT, downloadFailed, downloaded } from "../attempt";
 import { Button, ErrorMsg, SubSection, Switch } from "../components";
 import { Gap, gapSummary } from "../placeholder";
+import { bundleHolds } from "../formats";
 import { DownloadPlan } from "../token";
 import { Sv } from "../sv";
 
@@ -77,15 +78,6 @@ const checkTone = (r: SvCheckOut) =>
   r.status !== "ok" ? "text-red-600"
     : r.code != null && r.code < 400 ? "text-emerald-700" : "text-amber-700";
 
-/** What each format's bundle contains, for the line beside the download button. */
-const BUNDLE_HOLDS: Record<string, string> = {
-  manifests: "manifests + README",
-  helm: "helm/ + bzm-opl-values.yaml + README",
-  // The credential file is named in full; never `.env`, which compose reads
-  // for its own substitution.
-  docker: "bzm-opl-agent.sh + compose.yaml + bzm-opl-agent.env + README",
-};
-
 /** One field left blank: its marker, its option key, where the value comes
  *  from once that is read, and the way back to the step that fills it. */
 function GapRow({ gap, goToAgent, goToConfigure }: {
@@ -136,9 +128,7 @@ export function DownloadPanel(p: DownloadPanelProps) {
                   ⬇ Download bundle (.zip)
                 </Button>
                 <span className="text-xs text-slate-400">
-                  {BUNDLE_HOLDS[format] ?? BUNDLE_HOLDS.manifests}
-                  {options.private_registry ? " + bzm-opl-image-mirror.sh" : ""};
-                  {" "}{plan.hint}
+                  {bundleHolds(format, options)}. It carries {plan.hint}.
                 </span>
               </div>
               {/* The markers the bundle carries, one row each, folded. Not

@@ -22,7 +22,8 @@ import {
 } from "./fakeApi";
 // The served ignored-options table, from the one copy of it.
 import {
-  AGENT_ENV, IGNORED_BY_FORMAT, RESERVED_ENV, SIZING_MODELS, SLOT_MINIMUMS,
+  AGENT_ENV, ENGINE_MINIMUM, IGNORED_BY_FORMAT, RESERVED_ENV, SIZING_MODELS,
+  SLOT_MINIMUMS,
 } from "./fixtures";
 // The page's own snapshot writer, so forged snapshots track session.VERSION.
 import * as session from "./session";
@@ -372,6 +373,8 @@ function twoFunctionalityAccount(record: Options[], extra: Partial<Api> = {}) {
     }),
     // Needed: the two SV groups hide each other by format.
     ignoredOptions: async () => IGNORED_BY_FORMAT,
+    // No engine size is stated until the floor is read.
+    engineMinimum: async () => ENGINE_MINIMUM,
     generate: async (_facts: unknown, options: Options) => {
       record.push(options);
       return { files: [], token: { branch: "placeholder" as const,
@@ -400,9 +403,9 @@ test("a functionality a manually entered identity was not declared to run has "
     // declaration below is the only thing that says what this location runs.
     fireEvent.click(await screen.findByRole(
       "radio", { name: /Enter values manually/ }));
-    fireEvent.change(screen.getByLabelText(/^Harbor ID/),
+    fireEvent.change(screen.getByLabelText(/^Location ID/),
                      { target: { value: "0a1b2c3d4e5f60718293a4b5" } });
-    fireEvent.change(screen.getByLabelText(/^Ship ID/),
+    fireEvent.change(screen.getByLabelText(/^Agent ID/),
                      { target: { value: "6c5b4a39281706f5e4d3c2b1" } });
     fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
 
@@ -1204,7 +1207,7 @@ test("the configure step states the engine size the location implies, and edits 
     // to edit on this step.
     const held = { ...loc("h-perf", "Perf",
       [{ id: "s-1", name: "agent-1", state: "IDLE" }]),
-      overrideCPU: 1, overrideMemory: 4096 };
+      overrideCPU: 4, overrideMemory: 16384 };
     render(<App api={accountOf([held], {
       locations: async () => [held],
     })} />);
@@ -1213,9 +1216,9 @@ test("the configure step states the engine size the location implies, and edits 
     fireEvent.click(await screen.findByRole("button", { name: /agent-1/ }));
     fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
 
-    // The statement, from the location's own requests -- 4096 MB read as Mi
-    // lands on the Gi form -- and it names the place to change it.
-    const note = await screen.findByText(/1 CPU \/ 4Gi/);
+    // The statement, from the location's own requests (16384 MB read as Mi
+    // lands on the Gi form), and it names the place to change it.
+    const note = await screen.findByText(/4 CPU \/ 16Gi/);
     expect(note.textContent).toContain("Location settings");
 
     // No editor: the size is not optional and not configurable here, so
@@ -1315,6 +1318,86 @@ test("a location that runs no engine is not told what its engines run at",
 
 
 
+test("a location request below the engine minimum is said, per format",
+  async () => {
+    const low = { ...loc("h-perf", "Perf",
+      [{ id: "s-1", name: "agent-1", state: "IDLE" }]),
+      overrideCPU: 1, overrideMemory: 4096 };
+    render(<App api={accountOf([low], { locations: async () => [low] })} />);
+
+    fireEvent.click(await screen.findByText("Perf"));
+    fireEvent.click(await screen.findByRole("button", { name: /agent-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
+
+    // Manifests keep the minimum: the bundle does not use the request.
+    const note = await screen.findByText(/does not use it/);
+    expect(note.textContent).toContain("2 CPU / 8Gi");
+    expect(note.textContent).toContain("LIMITS");
+
+    // On helm the request reaches engines, so the page asks to raise it.
+    fireEvent.click(screen.getByRole("radio", { name: /Helm chart/ }));
+    expect((await screen.findByText(/helm-crane chart cannot set/)).textContent)
+      .toContain("Raise or clear it in Location settings");
+  });
+
+test("with no engine minimum read, no engine size is stated", async () => {
+  render(<App api={accountOf([loc("h-perf", "Perf",
+    [{ id: "s-1", name: "agent-1", state: "IDLE" }])], {
+    engineMinimum: async () => { throw new Error("not served"); },
+  })} />);
+
+  fireEvent.click(await screen.findByText("Perf"));
+  fireEvent.click(await screen.findByRole("button", { name: /agent-1/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
+
+  await waitFor(() => expect(hasCard("performance")).toBe(true));
+  expect(screen.queryByText(/per engine/)).toBeNull();
+});
+
+test("a custom engine size below the minimum is refused at its field",
+  async () => {
+    render(<App api={accountOf([])} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText(/^Engine size/),
+                     { target: { value: "custom" } });
+    const cpu = screen.getByLabelText("Engine CPU limit");
+    fireEvent.change(cpu, { target: { value: "1" } });
+    // Not while typing: only once the field is left.
+    expect(screen.queryByText(/below BlazeMeter's minimum/)).toBeNull();
+    fireEvent.blur(cpu);
+    const refusal = await screen.findByText(/below BlazeMeter's minimum of 2 CPU/);
+    expect(cpu.getAttribute("aria-invalid")).toBe("true");
+    expect(cpu.getAttribute("aria-describedby")).toBe(refusal.id);
+    // Fixed, the refusal goes at once.
+    fireEvent.change(cpu, { target: { value: "4" } });
+    expect(screen.queryByText(/below BlazeMeter's minimum/)).toBeNull();
+    expect(cpu.getAttribute("aria-invalid")).toBe("false");
+  });
+
+test("the sizing card offers no preset below the engine minimum", async () => {
+  render(<App api={accountOf([])} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const presets = [...(screen.getByLabelText(/^Engine size/) as HTMLSelectElement)
+    .options].map((o) => o.textContent);
+  expect(presets.some((p) => /1 CPU/.test(p ?? ""))).toBe(false);
+});
+
+test("with no key, step 1 offers to connect, and opens the connect dialog",
+  async () => {
+    render(<App api={unconnected({})} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    expect(screen.getByRole("dialog", { name: "Connect to BlazeMeter" }))
+      .toBeTruthy();
+  });
+
+test("the header names all three formats", async () => {
+  render(<App api={unconnected({})} />);
+  const sub = await screen.findByText(/private-location agents/);
+  expect(sub.textContent).toMatch(/manifests/);
+  expect(sub.textContent).toMatch(/helm-crane values/);
+  expect(sub.textContent).toMatch(/docker run script/);
+});
+
 // -- step 1: the two lists, and the forms that write to the account -----------
 
 /** One location in a workspace, as the listing carries it. */
@@ -1360,6 +1443,7 @@ function accountOf(locations: Location[], extra: Partial<Api> = {}) {
     // plan.SIZING_MODELS, from the same one copy: the sizing card renders a
     // field group per model, so a page with no table has no fields.
     sizingModels: async () => SIZING_MODELS,
+    engineMinimum: async () => ENGINE_MINIMUM,
     generate: async () => ({
       files: [], token: { branch: "placeholder" as const, ship_id: null,
                           message: "" },
@@ -2113,9 +2197,9 @@ function manualPage(asked: string[][], generated: Options[] = [],
 async function declareManually() {
   fireEvent.click(await screen.findByRole(
     "radio", { name: /Enter values manually/ }));
-  fireEvent.change(screen.getByLabelText(/^Harbor ID/),
+  fireEvent.change(screen.getByLabelText(/^Location ID/),
                    { target: { value: TYPED.harbor } });
-  fireEvent.change(screen.getByLabelText(/^Ship ID/),
+  fireEvent.change(screen.getByLabelText(/^Agent ID/),
                    { target: { value: TYPED.ship } });
   fireEvent.click(screen.getByRole("button", { name: /Configure/ }));
 }
@@ -2135,7 +2219,7 @@ test("manual entry generates for a location that does not exist yet",
     expect(generated[generated.length - 1].ship_id).toBe(marker("ship_id"));
 
     // ...and the form names the blank fields, all three.
-    const warning = await screen.findByText(/are empty, so the bundle will carry/);
+    const warning = await screen.findByText(/are empty, so the bundle carries/);
     expect(warning.textContent).toMatch(/harbor_id \(<HARBOR_ID>\)/);
     expect(warning.textContent).toMatch(/ship_id \(<SHIP_ID>\)/);
     expect(warning.textContent).toMatch(/auth_token \(<AUTH_TOKEN>\)/);
@@ -2200,7 +2284,7 @@ test("manual facts take seconds: the page says it is reading, holds the download
 
   // A new harbor id is a new read; until it lands, the facts on screen are
   // for the old one, so the download waits.
-  fireEvent.change(screen.getByLabelText(/^Harbor ID/),
+  fireEvent.change(screen.getByLabelText(/^Location ID/),
                    { target: { value: TYPED.harbor } });
   await waitFor(() => expect(bodies).toHaveLength(2));
   expect(bodies[1].harbor_id).toBe(TYPED.harbor);
@@ -2222,9 +2306,9 @@ test("the empty identity boxes show the marker the bundle will carry",
     render(<App api={manualPage([])} />);
     fireEvent.click(await screen.findByRole(
       "radio", { name: /Enter values manually/ }));
-    expect(screen.getByLabelText(/^Harbor ID/)
+    expect(screen.getByLabelText(/^Location ID/)
       .getAttribute("placeholder")).toBe(marker("harbor_id"));
-    expect(screen.getByLabelText(/^Ship ID/)
+    expect(screen.getByLabelText(/^Agent ID/)
       .getAttribute("placeholder")).toBe(marker("ship_id"));
     expect(screen.getByLabelText(/^Auth token/)
       .getAttribute("placeholder")).toBe(marker("auth_token"));

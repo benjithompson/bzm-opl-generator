@@ -467,7 +467,7 @@ def _chosen(option, current):
 def blocked_by(option, options):
     """Why writing `option` cannot be offered against `options`, or None.
 
-    Only CA trust so far: generate takes one CA mode, and clearing the other is
+    Only CA trust: generate takes one CA mode, and clearing the other is
     the silent overwrite this module may not make. Truthiness is the test (""
     and False are unset); a mode never blocks itself."""
     if option not in CA_MODES:

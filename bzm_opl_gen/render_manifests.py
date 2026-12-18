@@ -143,18 +143,19 @@ def _configmap(facts, o):
         if split:
             lines.append("  # Engines run on their own node pool; see nodepools.md.")
         lines.append(f"  KUBERNETES_NODE_SELECTOR_JSON: {yq(json.dumps(eng_sel))}")
-    # Always emitted, defaults included, so engines run at the engine_size()
-    # doctor and the planner certify rather than with no limits.
-    lines.append(f"  KUBERNETES_RESOURCES_LIMITS_CPU: "
-                 f"{yq(o['engine_cpu_limit'] or ENGINE_DEFAULT_CPU)}")
-    lines.append(f"  KUBERNETES_RESOURCES_LIMITS_MEMORY: "
-                 f"{yq(o['engine_mem_limit'] or ENGINE_DEFAULT_MEM)}")
+    # Engines get requests equal to limits (QoS Guaranteed). LIMITS mode makes
+    # crane take the requests from this ConfigMap, not from the location's
+    # overrideCPU/overrideMemory, which BlazeMeter users can set lower.
     req_cpu, req_mem = engine_request(o)
     lines += [
-        "  # Engine requests, equal to the limits (memory in MiB). A location's",
-        "  # overrideCPU/overrideMemory, if set in BlazeMeter, replace them.",
+        "  # Every pod crane starts gets these requests and limits.",
+        "  KUBERNETES_RESOURCES_ALLOCATION_MODE: LIMITS",
         f"  KUBERNETES_RESOURCES_DEFAULT_CPU: {yq(req_cpu)}",
         f"  KUBERNETES_RESOURCES_DEFAULT_MEM: {yq(req_mem)}",
+        f"  KUBERNETES_RESOURCES_LIMITS_CPU: "
+        f"{yq(o['engine_cpu_limit'] or ENGINE_DEFAULT_CPU)}",
+        f"  KUBERNETES_RESOURCES_LIMITS_MEMORY: "
+        f"{yq(o['engine_mem_limit'] or ENGINE_DEFAULT_MEM)}",
     ]
     if o["engine_ephemeral_request_mb"]:
         lines.append(f"  KUBERNETES_REQUESTS_EPHEMERAL_STORAGE: {yq(o['engine_ephemeral_request_mb'])}")

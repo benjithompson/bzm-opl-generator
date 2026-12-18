@@ -1,0 +1,47 @@
+apiVersion: v2
+name: helm-crane
+description: A Helm chart for Blazemeter crane private location engine deployment.
+keywords:
+  - crane
+  - Blazemeter
+  - Kubernetes
+  - Private location
+  - OPL
+  - Automation Testing
+  - Load Generator
+  - Auto scalling
+  - CA_Bundle
+  - Proxy-configurations
+  - Istio
+  - Ingress
+  - Labels
+  - ResourceLimit
+  - Nginx Ingress
+  - NodeSelector
+  - Tolerations
+  - TLS Grid
+  - Grid Proxy
+  - Ephemeral Storage
+  - ImageOverride
+  - Private repository
+  - ReadinessProbe
+  - LivenessProbe
+  - Secret Store CSI
+  - Pod Disruption Budget
+  - External Secret Operator
+  - Test Hook
+  - Custom Annotations
+  
+type: application
+icon: https://github.com/Blazemeter/helm-crane/raw/main/logo.png
+#dependencies:
+# - name: nginx
+#    condition: .Values.installed
+
+version: 1.9.0
+
+maintainers: 
+  - name: Manan Patel
+
+
+

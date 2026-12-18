@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Render every option combination as manifests and as a helm chart, and
-require the same objects.
+"""Render BlazeMeter's helm-crane chart with the values `--format helm` writes,
+for every case below, and require what render_helm.objects() models: crane's
+literal variables, its image, its security contexts, the RBAC rules, and a CA
+ConfigMap that is not empty.
 
     python tests/helm_parity.py
 
 Not a pytest module: it needs the helm binary, and runs as its own CI job.
-JSON-valued ConfigMap entries are compared parsed, since Go and Python encode
-them differently.
+JSON-valued variables are compared parsed, since Go and Python encode them
+differently.
 """
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,329 +22,202 @@ import yaml
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 from bzm_opl_gen import generate as gen  # noqa: E402
-from bzm_opl_gen import bundle_names, service_virt  # noqa: E402
+from bzm_opl_gen import bundle_names, bundle_options, ca_trust  # noqa: E402
+from bzm_opl_gen import render_helm, security_review  # noqa: E402
 
 from test_generate import FACTS  # noqa: E402
 
 HELM = os.environ.get("HELM", "helm")
 
-COMMON = {"ship_id": "bbb222", "namespace": "bzm-perf", "auth_token": "TOKEN"}
+COMMON = {"ship_id": "bbb222", "namespace": "bzm-perf", "auth_token": "TOKEN",
+          "output_format": "helm"}
+PEM = "-----BEGIN CERTIFICATE-----\nMIIfake\n-----END CERTIFICATE-----"
+SV = {"sv_subdomain": "mocks.example.com", "sv_tls_secret": "wildcard-mocks"}
 
 CASES = {
     "plain": {"platform": "k8s"},
     "openshift": {"platform": "openshift"},
-    "engine-sized": {"platform": "k8s", "engine_cpu_limit": "2",
-                     "engine_mem_limit": "8Gi"},
-    "engine-small": {"platform": "k8s", "engine_cpu_limit": "500m",
-                     "engine_mem_limit": "1Gi"},
-    "token-in-configmap": {"platform": "k8s", "use_secret": False},
-    "nodeport": {"platform": "k8s", "service_type": "NODEPORT", "cluster_rbac": True},
-    # NODEPORT with namespaced RBAC only: both formats render it.
-    "nodeport-namespaced-rbac": {"platform": "k8s", "service_type": "NODEPORT"},
+    "engine-large": {"platform": "k8s", "engine_cpu_limit": "4",
+                     "engine_mem_limit": "16Gi"},
+    # Neither quantity is a whole number of cores or Gi.
+    "engine-fractional": {"platform": "k8s", "engine_cpu_limit": "2500m",
+                          "engine_mem_limit": "10240Mi"},
+    "token-inline": {"platform": "k8s", "use_secret": False},
     "private-registry": {"platform": "k8s", "private_registry": "reg.example.com/bzm"},
-    "registry-auth": {"platform": "k8s", "private_registry": "reg.example.com/bzm",
-                      "registry_auth": True, "pull_secret": "regcred"},
-    # Auto-update set explicitly; unset is covered by every other case.
-    "auto-update-off": {"platform": "k8s", "auto_update": False},
-    "auto-update-on-private-registry": {"platform": "k8s", "auto_update": True,
-                                        "private_registry": "reg.example.com/bzm"},
+    "pull-secret": {"platform": "k8s", "private_registry": "reg.example.com/bzm",
+                    "pull_secret": "regcred"},
+    "auto-update-on": {"platform": "k8s", "auto_update": True},
     "proxy": {"platform": "k8s", "proxy": {"http": "http://px:3128"}},
-    # Requests follow the limits; neither quantity is a whole Gi.
-    "engine-fractional": {"platform": "k8s", "engine_cpu_limit": "1500m",
-                          "engine_mem_limit": "6144Mi"},
-    # A leading `*` must be quoted, or YAML reads an alias.
     "proxy-wildcard-no-proxy": {"platform": "k8s", "proxy": {
         "http": "http://px:3128", "no_proxy": "*.corp.example,10.0.0.0/8"}},
-    # Proxy credentials go to the Secret...
-    "proxy-creds": {"platform": "k8s", "proxy": {"http": "http://px:3128",
-                    "https": "http://px:3128", "username": "u", "password": "p"}},
-    # ...or, with no Secret, to the ConfigMap.
-    "proxy-creds-no-secret": {"platform": "k8s", "use_secret": False,
-                              "proxy": {"http": "http://px:3128", "username": "u",
-                                        "password": "p"}},
-    "ca-inline": {"platform": "k8s", "ca_bundle":
-                  "-----BEGIN CERTIFICATE-----\nMIIfake\n-----END CERTIFICATE-----"},
-    "ca-existing": {"platform": "k8s", "ca_existing_configmap": "trust-bundle",
-                    "ca_configmap_key": "tls-ca.pem"},
-    "ca-openshift-inject": {"platform": "openshift", "ca_openshift_inject": True},
+    "proxy-creds": {"platform": "k8s", "proxy": {
+        "http": "http://px:3128", "https": "http://px:3128",
+        "username": "u", "password": "p"}},
+    "ca-inline": {"platform": "k8s", "ca_bundle": PEM},
     "scheduling": {"platform": "k8s", "node_selector": {"workload": "perf"},
                    "tolerations": [{"key": "lifecycle", "operator": "Equal",
                                     "value": "spot", "effect": "NoSchedule"}]},
-    # Two node pools: crane's placement in the pod spec, the engines' in the
-    # KUBERNETES_*_JSON env.
     "scheduling-split-pools": {
         "platform": "k8s", "node_selector": {"pool": "crane"},
         "engine_node_selector": {"pool": "bzm-engines"},
         "engine_tolerations": [{"key": "bzm.io/engines", "operator": "Equal",
                                 "value": "true", "effect": "NoSchedule"}]},
-    # Crane pinned and tainted, engines explicitly unpinned: no engine env.
     "scheduling-engines-unpinned": {
         "platform": "k8s", "node_selector": {"pool": "infra"},
-        "tolerations": [{"key": "infra", "operator": "Exists",
-                         "effect": "NoSchedule"}],
         "engine_node_selector": {}, "engine_tolerations": []},
     "ephemeral": {"platform": "k8s", "engine_ephemeral_request_mb": 1024,
                   "engine_ephemeral_limit_mb": 61440},
-    # Crane's own ephemeral storage override.
-    "crane-ephemeral": {"platform": "k8s", "crane_ephemeral_storage": "4Gi"},
-    # restrict_engines off; on is covered by every other case.
     "unrestricted-engines": {"platform": "k8s", "restrict_engines": False},
-    # The ServiceAccount name reaches the Deployment and both bindings, and
-    # create: false removes the object in both formats.
-    "service-account-named": {"platform": "k8s", "cluster_rbac": True,
+    "service-account-named": {"platform": "k8s",
                               "service_account_name": "bzm-agent"},
-    "service-account-existing": {"platform": "k8s", "cluster_rbac": True,
+    "service-account-existing": {"platform": "k8s",
                                  "service_account_name": "platform-sa",
                                  "service_account_create": False},
-    # Service virtualization: the KUBERNETES_WEB_EXPOSE_* env and the Role's
-    # API group, per backend; `none` renders as a performance bundle.
-    "sv-nginx": {"platform": "k8s", "sv_ingress": "nginx",
-                 "sv_subdomain": "mocks.example.com",
-                 "sv_tls_secret": "wildcard-mocks"},
-    "sv-nginx-nodeport": {"platform": "k8s", "service_type": "NODEPORT",
-                          "sv_ingress": "nginx",
-                          "sv_subdomain": "mocks.example.com",
-                          "sv_tls_secret": "wildcard-mocks"},
-    "sv-istio": {"platform": "k8s", "sv_ingress": "istio",
-                 "sv_subdomain": "mocks.example.com",
-                 "sv_tls_secret": "wildcard-mocks"},
-    "sv-istio-gateway": {"platform": "k8s", "sv_ingress": "istio",
-                         "sv_subdomain": "mocks.example.com",
-                         "sv_tls_secret": "wildcard-mocks",
-                         "sv_istio_gateway": "shared-gateway"},
-    "sv-contour": {"platform": "k8s", "sv_ingress": "contour",
-                   "sv_subdomain": "mocks.example.com",
-                   "sv_tls_secret": "wildcard-mocks"},
-    # The chart reads only `platform`; the generator also `openshift_cluster`.
-    "sv-openshift": {"platform": "openshift", "openshift_cluster": True,
-                     "sv_ingress": "openshift",
-                     "sv_subdomain": "apps.example.com",
-                     "sv_tls_secret": "wildcard-mocks"},
-    "sv-declined": {"platform": "k8s", "sv_ingress": service_virt.SV_INGRESS_NONE},
-    # extra_env: numbers and booleans must be quoted on both sides.
-    "extra-env": {"platform": "k8s", "extra_env": {
-        "PREFERRED_INTERFACE": "eth1", "DODUO_PORT": 8080,
-        "KUBERNETES_USE_PRE_PULLING": True}},
+    "sv-nginx": {"platform": "k8s", "sv_ingress": "nginx", **SV},
+    "sv-istio": {"platform": "k8s", "sv_ingress": "istio", **SV},
 }
 
-JSON_ENVS = ("IMAGE_OVERRIDES", "KUBERNETES_TOLERATIONS_JSON",
-             "KUBERNETES_NODE_SELECTOR_JSON")
-
-POD_FIELDS = ("tolerations", "nodeSelector", "imagePullSecrets", "volumes",
-              "serviceAccountName", "securityContext", "restartPolicy",
-              "terminationGracePeriodSeconds")
-CONTAINER_FIELDS = ("name", "image", "imagePullPolicy", "resources", "envFrom",
-                    "securityContext", "volumeMounts", "livenessProbe",
-                    "readinessProbe")
+# Cases that render a virtual-service location.
+SV_FACTS = {**FACTS, "func_ids": ["mockServices"]}
 
 
-def _by_kind(docs):
-    return {d["kind"]: d for d in docs if d}
+def _render(files, namespace):
+    with tempfile.TemporaryDirectory() as tmp:
+        gen.write(files, tmp)
+        out = subprocess.run(
+            [HELM, "template", bundle_names.HELM_RELEASE,
+             os.path.join(tmp, bundle_names.CHART_DIR), "-n", namespace,
+             "-f", os.path.join(tmp, bundle_names.HELM_VALUES_FILE)],
+            capture_output=True, text=True, check=True).stdout
+    return [d for d in yaml.safe_load_all(out) if d]
 
 
-def _helm_docs(outdir, namespace):
-    chart = os.path.join(outdir, bundle_names.CHART_DIR)
-    values = os.path.join(outdir, bundle_names.HELM_VALUES_FILE)
-    for cmd in ([HELM, "lint", "--strict", chart, "-f", values],
-                [HELM, "template", "crane", chart, "-n", namespace, "-f", values]):
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode:
-            raise RuntimeError((r.stderr or r.stdout).strip())
-    return list(yaml.safe_load_all(r.stdout))
+def _env(container):
+    """{name: value} for literal variables, {name: (secret, key)} otherwise."""
+    out = {}
+    for e in container.get("env") or []:
+        if "value" in e:
+            out[e["name"]] = "" if e["value"] is None else str(e["value"])
+        else:
+            ref = e["valueFrom"]["secretKeyRef"]
+            out[e["name"]] = (ref["name"], ref["key"])
+    return out
 
 
-def compare(name, opts):
-    """Return a list of human-readable differences, empty when they agree."""
-    outdir = tempfile.mkdtemp(prefix=f"bzm-parity-{name}-")
+def _same(a, b):
     try:
-        gen.write(gen.generate(FACTS, {**opts, "output_format": "helm"}), outdir)
-        helm_docs = _helm_docs(outdir, opts["namespace"])
-    finally:
-        shutil.rmtree(outdir, ignore_errors=True)
-    helm = _by_kind(helm_docs)
-
-    flat = [d
-            for n, c in gen.generate(
-                FACTS, {**opts, "output_format": "manifests"}).items()
-            if n.endswith(".yaml")
-            for d in yaml.safe_load_all(c)]
-    manifests = _by_kind(flat)
-
-    diffs = []
-    if set(manifests) != set(helm):
-        diffs.append(f"object kinds: manifests={sorted(manifests)} "
-                     f"helm={sorted(helm)}")
-    for kind in sorted(set(manifests) & set(helm)):
-        m, h = manifests[kind], helm[kind]
-        if kind == "ConfigMap" and m["metadata"]["name"] == "blazemeter-configmap":
-            for k in sorted(set(m["data"]) | set(h["data"])):
-                mv, hv = m["data"].get(k), h["data"].get(k)
-                if k in JSON_ENVS and mv is not None and hv is not None:
-                    mv, hv = json.loads(mv), json.loads(hv)
-                if mv != hv:
-                    diffs.append(f"ConfigMap.{k}: {mv!r} != {hv!r}")
-        elif kind == "Deployment":
-            if m["spec"]["selector"] != h["spec"]["selector"]:
-                diffs.append("Deployment selector differs (immutable in k8s -- "
-                             "the two formats would not be upgradeable to each other)")
-            mp, hp = (d["spec"]["template"]["spec"] for d in (m, h))
-            for f in POD_FIELDS:
-                if mp.get(f) != hp.get(f):
-                    diffs.append(f"pod.{f}: {mp.get(f)!r} != {hp.get(f)!r}")
-            for f in CONTAINER_FIELDS:
-                if mp["containers"][0].get(f) != hp["containers"][0].get(f):
-                    diffs.append(f"container.{f}: {mp['containers'][0].get(f)!r} "
-                                 f"!= {hp['containers'][0].get(f)!r}")
-        elif kind in ("RoleBinding", "ClusterRoleBinding"):
-            if m["subjects"] != h["subjects"]:
-                diffs.append(f"{kind}.subjects: {m['subjects']} != {h['subjects']}")
-            # The chart's cluster-scoped names include the namespace.
-            if kind == "RoleBinding" and m["roleRef"] != h["roleRef"]:
-                diffs.append(f"{kind}.roleRef: {m['roleRef']} != {h['roleRef']}")
-        elif kind == "ServiceAccount":
-            if m["metadata"]["name"] != h["metadata"]["name"]:
-                diffs.append(f"ServiceAccount name: {m['metadata']['name']} != "
-                             f"{h['metadata']['name']}")
-        elif kind in ("Role", "ClusterRole"):
-            if m["rules"] != h["rules"]:
-                diffs.append(f"{kind}.rules: {m['rules']} != {h['rules']}")
-        elif kind == "Secret" and m["stringData"] != h["stringData"]:
-            diffs.append(f"Secret.stringData: {m['stringData']} != {h['stringData']}")
-    return diffs
+        return json.loads(a) == json.loads(b)
+    except (TypeError, ValueError):
+        return a == b
 
 
-def overrides_stay_consistent():
-    """Engine limits set with `--set` on top of a generated overlay reach the
-    ConfigMap."""
-    opts = {**COMMON, "platform": "k8s", "engine_cpu_limit": "1",
-            "engine_mem_limit": "4Gi"}
-    outdir = tempfile.mkdtemp(prefix="bzm-parity-override-")
+def _model_env(model):
+    dep = model[bundle_names.DEPLOYMENT_FILE]
+    return {line.split(":", 1)[0]: json.loads(line.split(":", 1)[1])
+            for line in (security_review.agent_var_line(model, k)
+                         for k in _names(dep)) if line}
+
+
+def _names(text):
+    return [ln.split("- name:", 1)[1].strip() for ln in text.splitlines()
+            if ln.strip().startswith("- name:") and "crane-container" not in ln]
+
+
+def _rules(obj):
+    return sorted((tuple(sorted(r["apiGroups"])), tuple(sorted(r["resources"])),
+                   tuple(sorted(r["verbs"]))) for r in obj.get("rules") or [])
+
+
+def _model_rules(model, name):
+    obj = security_review.objects(model[name])[0]
+    return sorted((tuple(sorted(r["apiGroups"])), tuple(sorted(r["resources"])),
+                   tuple(sorted(r["verbs"])))
+                  for r in security_review.rules(obj["body"]))
+
+
+def check(name, extra):
+    facts = SV_FACTS if extra.get("sv_ingress") else FACTS
+    opts = {**COMMON, **extra}
+    files = gen.generate(facts, opts)
+    o = {**bundle_options.DEFAULT_OPTIONS, **opts}
+    o["ship_id"] = opts["ship_id"]
+    ca = ca_trust.ca_cfg(o)
+    model = render_helm.objects(facts, o, ca)
+    docs = _render(files, o["namespace"])
+    by_kind = {}
+    for d in docs:
+        if (d["metadata"].get("annotations") or {}).get("helm.sh/hook"):
+            continue
+        by_kind.setdefault(d["kind"], []).append(d)
     problems = []
-    try:
-        gen.write(gen.generate(FACTS, {**opts, "output_format": "helm"}), outdir)
-        chart = os.path.join(outdir, bundle_names.CHART_DIR)
-        values = os.path.join(outdir, bundle_names.HELM_VALUES_FILE)
-        for cpu, mem in (("2", "6Gi"), ("4", "16Gi"), ("500m", "1Gi")):
-            r = subprocess.run(
-                [HELM, "template", "crane", chart, "-n", opts["namespace"],
-                 "-f", values, "--set", f"engine.cpuLimit={cpu}",
-                 "--set", f"engine.memoryLimit={mem}"],
-                capture_output=True, text=True)
-            if r.returncode:
-                problems.append(f"--set engine={cpu}/{mem}: render failed: "
-                                f"{(r.stderr or '').strip()[:200]}")
-                continue
-            docs = _by_kind(yaml.safe_load_all(r.stdout))
-            cm = docs.get("ConfigMap", {}).get("data", {})
-            if cm.get("KUBERNETES_RESOURCES_LIMITS_CPU") != cpu or \
-                    cm.get("KUBERNETES_RESOURCES_LIMITS_MEMORY") != mem:
-                problems.append(
-                    f"--set engine={cpu}/{mem}: the override did not reach the "
-                    f"ConfigMap (got {cm.get('KUBERNETES_RESOURCES_LIMITS_CPU')}"
-                    f"/{cm.get('KUBERNETES_RESOURCES_LIMITS_MEMORY')})")
-    finally:
-        shutil.rmtree(outdir, ignore_errors=True)
-    return problems
 
+    dep = by_kind["Deployment"][0]
+    pod = dep["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    got = _env(container)
+    want = _model_env(model)
+    for key, value in want.items():
+        if key not in got:
+            problems.append(f"{key} missing from the chart's env")
+        elif not _same(got[key], value):
+            problems.append(f"{key}: chart {got[key]!r}, model {value!r}")
+    extra_keys = sorted(k for k, v in got.items()
+                        if k not in want and not isinstance(v, tuple))
+    if extra_keys:
+        problems.append(f"chart sets variables the model lacks: {extra_keys}")
+    if o["use_secret"]:
+        for key in ("AUTH_TOKEN", "HARBOR_ID", "SHIP_ID"):
+            if got.get(key) != (bundle_names.SECRET_NAME, key):
+                problems.append(f"{key} is not read from the Secret: {got.get(key)}")
+    if container["image"] != render_helm.crane_image(facts, o):
+        problems.append(f"image {container['image']}")
+    if pod.get("securityContext") != {"runAsNonRoot": True,
+                                      "seccompProfile": {"type": "RuntimeDefault"}}:
+        problems.append(f"pod securityContext {pod.get('securityContext')}")
+    ctx = container.get("securityContext") or {}
+    if o["restrict_engines"]:
+        uid = None if o["platform"] == "openshift" else o["run_as_user"]
+        if ctx.get("runAsUser") != uid or ctx.get("runAsGroup") != uid:
+            problems.append(f"container securityContext {ctx}")
+        if ctx.get("capabilities") != {"drop": ["ALL"]}:
+            problems.append("capabilities not dropped")
+    elif ctx:
+        problems.append(f"unexpected container securityContext {ctx}")
+    if pod["serviceAccountName"] != o["service_account_name"]:
+        problems.append(f"serviceAccountName {pod['serviceAccountName']}")
+    labels = dep["spec"]["template"]["metadata"]["labels"]
+    if labels.get("ship_id") != o["ship_id"]:
+        problems.append("ship_id label missing from crane's pod")
 
-# Service virtualization values the chart refuses (as service_virt.sv_cfg
-# does), and a phrase each refusal must contain. Passed as --set, since the
-# generator refuses them before writing an overlay.
-SV_REFUSALS = {
-    "contour-nodeport": (["--set", "sv.ingress=contour",
-                          "--set", "serviceType=NODEPORT"],
-                         "requires serviceType: CLUSTERIP"),
-    "istio-nodeport": (["--set", "sv.ingress=istio",
-                        "--set", "serviceType=NODEPORT"],
-                       "requires serviceType: CLUSTERIP"),
-    "route-on-plain-k8s": (["--set", "sv.ingress=openshift"],
-                           "requires platform: openshift"),
-    "gateway-no-istio": (["--set", "sv.ingress=nginx",
-                          "--set", "sv.istioGateway=gw"],
-                         "only meaningful with sv.ingress istio"),
-    "unknown-backend": (["--set", "sv.ingress=traefik"],
-                        "sv.ingress must be one of"),
-    "no-subdomain": (["--set", "sv.ingress=nginx", "--set", "sv.subdomain="],
-                     "also requires sv.subdomain and sv.tlsSecret"),
-    "marker-left-in": (["--set", "sv.ingress=nginx",
-                        "--set-string", "sv.subdomain=<SV_SUBDOMAIN>"],
-                       "was left blank when this bundle was generated"),
-}
+    for kind, file in (("Role", bundle_names.ROLE_FILE),
+                       ("ClusterRole", bundle_names.CLUSTERROLE_FILE)):
+        if _rules(by_kind[kind][0]) != _model_rules(model, file):
+            problems.append(f"{kind} rules differ from the model")
+    has_sa = "ServiceAccount" in by_kind
+    if has_sa != (bundle_names.SERVICEACCOUNT_FILE in model):
+        problems.append("ServiceAccount created where the model says not")
 
-
-def sv_refusals_still_refuse():
-    """Every refused combination fails the render, naming the fix."""
-    chart = os.path.join(os.path.dirname(__file__), "..", "bzm_opl_gen",
-                         "templates", "helm")
-    base = ["--set", "harborId=h", "--set", "shipId=s",
-            "--set-string", "authToken=t",
-            "--set", "sv.subdomain=apps.example.com",
-            "--set", "sv.tlsSecret=wildcard-mocks"]
-    problems = []
-    for name, (args, expected) in SV_REFUSALS.items():
-        r = subprocess.run([HELM, "template", "crane", chart, "-n", "bzm-perf"]
-                           + base + args, capture_output=True, text=True)
-        if not r.returncode:
-            problems.append(f"{name}: the chart rendered it")
-        elif expected not in (r.stderr or "") + (r.stdout or ""):
-            problems.append(f"{name}: refused, but not for the stated reason "
-                            f"-- wanted {expected!r}, got "
-                            f"{(r.stderr or r.stdout).strip()[:160]!r}")
-    # ...while nginx with NODEPORT renders.
-    r = subprocess.run([HELM, "template", "crane", chart, "-n", "bzm-perf"]
-                       + base + ["--set", "sv.ingress=nginx",
-                                 "--set", "serviceType=NODEPORT"],
-                       capture_output=True, text=True)
-    if r.returncode:
-        problems.append("nginx-nodeport: refused, and it is the pairing that "
-                        f"works: {(r.stderr or r.stdout).strip()[:160]}")
+    if ca:
+        cm = by_kind["ConfigMap"][0]["data"]
+        for key in (render_helm.CA_FILE, render_helm.AWS_CA_FILE):
+            if "BEGIN CERTIFICATE" not in (cm.get(key) or ""):
+                problems.append(f"the CA ConfigMap's {key} is empty")
+    if extra.get("sv_ingress") == "istio" and "Gateway" not in by_kind:
+        problems.append("no istio Gateway")
     return problems
 
 
 def main():
-    if not shutil.which(HELM):
-        sys.exit(f"{HELM} not found -- install helm, or set HELM=/path/to/helm")
     failed = 0
     for name, extra in CASES.items():
-        opts = {**COMMON, **extra}
-        try:
-            diffs = compare(name, opts)
-        except RuntimeError as e:
-            print(f"FAIL {name}: chart did not render\n     {e}")
-            failed += 1
-            continue
-        if diffs:
-            failed += 1
-            print(f"FAIL {name}")
-            for d in diffs:
-                print(f"     {d}")
-        else:
-            print(f"ok   {name}")
-
-    problems = overrides_stay_consistent()
-    if problems:
-        failed += 1
-        print("FAIL overrides-on-a-generated-bundle")
+        problems = check(name, extra)
+        print(f"{'FAIL' if problems else 'ok  '} {name}")
         for p in problems:
-            print(f"     {p}")
-    else:
-        print("ok   overrides-on-a-generated-bundle")
-
-    problems = sv_refusals_still_refuse()
-    if problems:
-        failed += 1
-        print("FAIL service-virtualization-refusals")
-        for p in problems:
-            print(f"     {p}")
-    else:
-        print("ok   service-virtualization-refusals")
-
-    print()
-    if failed:
-        sys.exit(f"{failed} check(s) failed")
-    print(f"{len(CASES)} cases: helm and manifests render the same objects, "
-          f"and a generated bundle survives --set")
+            print(f"       {p}")
+        failed += bool(problems)
+    print(f"\n{len(CASES) - failed}/{len(CASES)} cases match")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

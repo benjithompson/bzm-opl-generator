@@ -136,28 +136,22 @@ generator refuses one first), and how the container behaves without `-u 0`.
 
 ## The same thing as a chart
 
-`--format helm` publishes virtual services the way `--format manifests` does.
-The four options become four values:
-
-```
-helm install crane ./helm -n my-sv -f bzm-opl-values.yaml
-```
+`--format helm` writes values for BlazeMeter's helm-crane chart:
 
 ```yaml
-sv:
-  ingress: nginx          # nginx | istio | contour | openshift
-  subdomain: apps.example.com
-  tlsSecret: wildcard-credential
-  istioGateway: ""        # istio only
+service_virtualization:
+  enable: true
+  ingressType: nginx          # nginx | istio
+  credentialName: wildcard-credential
+  web_expose_subdomain: apps.example.com
 ```
 
-The chart writes the same `KUBERNETES_WEB_EXPOSE_*`, grants the same API group
-in its Role, and refuses the same combinations — a backend that cannot work on
-`NODEPORT`, an OpenShift Route on a plain Kubernetes API server, a gateway name
-only istio reads — because a chart can also be installed by hand.
+The chart supports nginx and istio only. For contour or an OpenShift Route, use
+`--format manifests`. With istio the chart creates its own Gateway
+(`crane-gateway`), and the TLS Secret must be in `istio-system`. See
+[Helm](helm.md#service-virtualization).
 
-On both formats the wildcard DNS record and the TLS Secret in the agent's
-namespace are yours to create.
+On both formats the wildcard DNS record and the TLS Secret are yours to create.
 
 ## Not using it on a location that offers it
 

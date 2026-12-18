@@ -143,9 +143,11 @@ The plan's `location` block is what has to be set in BlazeMeter under
 
 The bundle sets each engine's requests equal to its limits
 (`KUBERNETES_RESOURCES_DEFAULT_*` beside `KUBERNETES_RESOURCES_LIMITS_*`), and
-the scheduler and autoscaler place pods on requests. The last two fields, if set
-on the location, replace those requests: leave them unset or set them to the
-engine size. Set lower, every engine asks for a fraction of what it uses, the
+the scheduler and autoscaler place pods on requests. The manifests also set
+`KUBERNETES_RESOURCES_ALLOCATION_MODE=LIMITS`, so the last two fields cannot
+change them. Under the helm-crane chart the last two fields, if set on the
+location, replace those requests: leave them unset or set them to the engine
+size. Set lower, every engine asks for a fraction of what it uses, the
 autoscaler adds **one** node, and the run packs onto it — against a pool that was
 sized, bought and approved for one engine each.
 [preflight.md](preflight.md#engine-requests-where-they-come-from-and-why-no-limitrange)

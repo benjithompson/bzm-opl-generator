@@ -72,7 +72,7 @@ def needed_categories(func_ids):
 
 
 def select_images(facts, all_images=False):
-    """The images this location actually needs, based on its enabled funcIds."""
+    """The images this location needs, from its enabled funcIds."""
     needed = needed_categories(facts.get("func_ids"))
     return [
         i for i in facts["images"]
@@ -351,7 +351,7 @@ def browser_images(facts):
 
 def gui_images_incomplete(facts):
     """True when this bundle runs browser tests and names no browser image --
-    a caveat that bites only behind a private registry."""
+    a caveat that matters only behind a private registry."""
     return bool("gui" in needed_categories(facts.get("func_ids"))
                 and not browser_images(facts))
 

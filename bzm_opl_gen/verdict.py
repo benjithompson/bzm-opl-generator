@@ -1,6 +1,6 @@
 """The verdict vocabulary shared by doctor and toolcheck, and their report.
 
-FAIL means the thing asked about would not work; WARN means it works and bites
+FAIL means the thing asked about would not work; WARN means it works but fails
 later, or could not be judged.
 """
 

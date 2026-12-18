@@ -14,7 +14,8 @@ import yaml
 
 from bzm_opl_gen import (bundle_names, bundle_options, cli, core, facts as facts_mod,
                          footprint, generate as gen, markers, mcp_server,
-                         render_docker, render_manifests, security_review,
+                         render_docker, render_helm, render_manifests,
+                         security_review,
                          service_virt)
 from test_generate import FACTS, SV_FACTS, SV_OPTS
 from tls_fixtures import SV_CERT, SV_HOST, SV_KEY
@@ -47,9 +48,9 @@ def test_every_format_carries_the_review(fmt):
     for title in ("What runs", "Images", "Network", "TLS trust", "Resources",
                   "Secrets"):
         assert f"\n## {title}\n" in md
-    for host in footprint.ENGINE_UPLOAD_HOSTS:
+    # BlazeMeter's documented hosts, the API and upload hosts among them.
+    for host in footprint.DOCUMENTED_HOSTS:
         assert f"`{host}`" in flat(md)
-    assert "`a.blazemeter.com`" in flat(md)
     assert "bzm-opl-gen ca-check --ca-bundle <ca-file>" in flat(md)
     assert bundle_names.IMAGES_FILE in flat(md)
 
@@ -73,10 +74,13 @@ def test_a_manifests_review_lists_every_object_it_applies():
 
 
 def test_a_chart_review_names_no_object_the_release_names():
-    md = review({**BASE, "output_format": "helm", "cluster_rbac": True})
+    """The helm-crane chart always creates its nodes ClusterRole, and the
+    review points at helm template rather than listing names."""
+    md = review({**BASE, "output_format": "helm"})
     assert "### ClusterRole (cluster-wide)" in flat(md)
     assert "`cluster-role-crane`" not in md
-    assert "helm template crane ./helm -f bzm-opl-values.yaml" in flat(md)
+    assert (f"helm template crane ./{bundle_names.CHART_DIR} -n ns1 "
+            f"-f {bundle_names.HELM_VALUES_FILE}") in flat(md)
 
 
 def test_a_docker_review_describes_the_host_not_a_cluster():
@@ -120,9 +124,8 @@ def test_the_rules_read_are_the_rules_rendered(extra):
         assert role["rules"] == by_name[role["name"]]
 
 
-@pytest.mark.parametrize("fmt", ["manifests", "helm"])
-def test_a_rule_changed_in_the_template_reaches_the_review(fmt, monkeypatch):
-    before = review({**BASE, "output_format": fmt})
+def test_a_rule_changed_in_the_template_reaches_the_review(monkeypatch):
+    before = review(BASE)
     assert "escalate" not in before
     tpl = render_manifests._tpl
 
@@ -134,8 +137,20 @@ def test_a_rule_changed_in_the_template_reaches_the_review(fmt, monkeypatch):
         return t
 
     monkeypatch.setattr(render_manifests, "_tpl", widened)
-    after = review({**BASE, "output_format": fmt})
+    after = review(BASE)
     assert "| core | `pods/exec` | create, escalate |" in after
+
+
+def test_a_rule_changed_in_the_chart_model_reaches_the_review(monkeypatch):
+    """The helm review reads render_helm's model of the chart's Role, which
+    tests/helm_parity.py holds equal to the rendered chart."""
+    helm = {**BASE, "output_format": "helm"}
+    assert "escalate" not in review(helm)
+    rules = list(render_helm.CHART_ROLE_RULES)
+    assert rules[0] == ([""], ["pods/exec"], ["create"])
+    rules[0] = ([""], ["pods/exec"], ["create", "escalate"])
+    monkeypatch.setattr(render_helm, "CHART_ROLE_RULES", tuple(rules))
+    assert "| core | `pods/exec` | create, escalate |" in review(helm)
 
 
 def test_the_service_virtualization_rule_names_the_backend_group():
@@ -245,12 +260,19 @@ def test_resources_add_up_for_the_locations_slots():
 
 
 def test_resources_follow_the_engine_size_and_the_overrides():
-    md = section(review({**BASE, "engine_cpu_limit": "1",
-                         "engine_mem_limit": "4Gi"}), "Resources")
-    assert "| Each engine | 1 | 1 | 4Gi | 4Gi |" in flat(md)
-    over = section(review(BASE, dict(FACTS, override_cpu=1,
-                                     override_memory=4096)), "Resources")
-    assert "overrideCPU" in flat(over)
+    md = section(review({**BASE, "engine_cpu_limit": "4",
+                         "engine_mem_limit": "16Gi"}), "Resources")
+    assert "| Each engine | 4 | 4 | 16Gi | 16Gi |" in flat(md)
+    # A larger override becomes the engine size, requests and limits alike.
+    big = section(review(BASE, dict(FACTS, override_cpu=4,
+                                    override_memory=16384)), "Resources")
+    assert "| Each engine | 4 | 4 | 16Gi | 16Gi |" in flat(big)
+    # Manifests pin requests with ALLOCATION_MODE=LIMITS: a smaller override
+    # changes nothing, and the review does not claim it does.
+    low = section(review(BASE, dict(FACTS, override_cpu=1,
+                                    override_memory=4096)), "Resources")
+    assert "| Each engine | 2 | 2 | 8Gi | 8Gi |" in flat(low)
+    assert "overrideCPU" not in flat(low)
 
 
 def test_an_unread_slot_count_claims_no_node_count():
@@ -296,9 +318,12 @@ def test_the_secret_row_lists_the_keys_rendered():
         files[REVIEW].replace("\n  ", " ")
 
 
-def test_a_chart_token_passed_at_install_is_said_to_be_in_no_file():
-    md = review({**BASE, "output_format": "helm", "auth_token": ""})
-    assert "The AUTH_TOKEN is in no file of this bundle" in flat(md)
+def test_an_inline_chart_token_is_said_to_be_in_the_values_file():
+    md = flat(section(review({**BASE, "output_format": "helm",
+                              "use_secret": False}), "Secrets"))
+    assert (f"The AUTH_TOKEN is in plain text in `{bundle_names.HELM_VALUES_FILE}`"
+            in md.replace("**", ""))
+    assert TOKEN not in md
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

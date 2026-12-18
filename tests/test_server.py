@@ -9,11 +9,12 @@ import time
 import zipfile
 
 import pytest
+import yaml
 
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from bzm_opl_gen import core, server, ui_build  # noqa: E402
+from bzm_opl_gen import bundle_names, core, server, ui_build  # noqa: E402
 from test_generate import FACTS  # noqa: E402
 # The fakes shared with tests/test_core.py and tests/test_cli.py; `calls` is
 # what makes "nothing was minted" assertable.
@@ -64,14 +65,14 @@ def test_generate_zip_mirror_script_executable():
 
 
 def test_generate_preview_helm_format():
-    """The preview leads with the values overlay -- the only file in a chart
-    bundle that came from the account, and so the one worth reading first."""
+    """The preview leads with the values file: the chart is BlazeMeter's,
+    unchanged, so the values are what this location changes."""
     r = client.post("/api/generate", json={
         "facts": FACTS, "options": {"namespace": "ns1", "output_format": "helm"}})
     assert r.status_code == 200
     names = [f["name"] for f in r.json()["files"]]
-    assert names[0] == "bzm-opl-values.yaml"
-    assert "helm/templates/deployment.yaml" in names
+    assert names[0] == bundle_names.HELM_VALUES_FILE
+    assert f"{bundle_names.CHART_DIR}/templates/crane.yaml" in names
     assert "bzm_deployment.yaml" not in names
 
 
@@ -82,9 +83,9 @@ def test_generate_zip_helm_keeps_the_chart_directory():
         "facts": FACTS, "options": {"namespace": "ns1", "output_format": "helm"}})
     assert r.status_code == 200
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
-    assert "bzm-opl-ns1/helm/Chart.yaml" in names
-    assert "bzm-opl-ns1/helm/templates/deployment.yaml" in names
-    assert "bzm-opl-ns1/bzm-opl-values.yaml" in names
+    assert f"bzm-opl-ns1/{bundle_names.CHART_DIR}/Chart.yaml" in names
+    assert f"bzm-opl-ns1/{bundle_names.CHART_DIR}/templates/crane.yaml" in names
+    assert f"bzm-opl-ns1/{bundle_names.HELM_VALUES_FILE}" in names
 
 
 def test_generate_helm_serves_a_service_virtualization_location():
@@ -97,7 +98,8 @@ def test_generate_helm_serves_a_service_virtualization_location():
                     "sv_tls_secret": "wildcard"}})
     assert r.status_code == 200
     files = {f["name"]: f["content"] for f in r.json()["files"]}
-    assert "ingress: \"nginx\"" in files["bzm-opl-values.yaml"]
+    sv = yaml.safe_load(files[bundle_names.HELM_VALUES_FILE])["service_virtualization"]
+    assert (sv["enable"], sv["ingressType"]) == (True, "nginx")
 
 
 def test_manual_facts_need_no_api_key():
@@ -687,12 +689,14 @@ def test_ignored_options_are_served_from_the_generator():
                 "engine_cpu_limit"):
         assert body["docker"][key]
     # Symmetric: each platform's SV options are the other's ignored options.
-    assert body["helm"] == body["manifests"]
+    # The chart has no Istio gateway field, so helm ignores that one too.
+    assert set(body["manifests"]) <= set(body["helm"])
     for key in ("sv_hostname", "sv_tls_cert", "sv_tls_key"):
         assert body["helm"][key] and key not in body["docker"]
-    for key in ("sv_ingress", "sv_subdomain", "sv_tls_secret",
-                "sv_istio_gateway"):
+        assert body["manifests"][key]
+    for key in ("sv_ingress", "sv_subdomain", "sv_tls_secret"):
         assert body["docker"][key] and key not in body["helm"]
+    assert body["docker"]["sv_istio_gateway"] and body["helm"]["sv_istio_gateway"]
     # Every key is a real option.
     options = set(client.get("/api/option-defaults").json())
     for fmt, table in body.items():
@@ -1049,6 +1053,48 @@ def test_the_pages_copy_of_the_slot_minimums_is_cores():
     flat = re.sub(r'"\s*\+\s*"', "", " ".join(body.group(1).split()))
     for rule in served.values():
         assert rule["message"] in flat
+
+
+def test_the_engine_minimum_is_served_as_the_floor_the_bundle_enforces():
+    """The engine minimum is served as the quantities the bundle writes."""
+    from bzm_opl_gen import bundle_options, footprint, quantity
+    body = client.get("/api/engine-minimum").json()
+    assert body == {"cpu": "2", "mem": "8Gi"}
+    assert quantity.parse_cpu(body["cpu"]) == footprint.ENGINE_MIN_CPU_MILLI
+    assert quantity.parse_memory(body["mem"]) \
+        == footprint.ENGINE_MIN_MEM_MB * 1024 ** 2
+    # The served floor is accepted, and anything smaller is refused.
+    bundle_options.engine_size({"engine_cpu_limit": body["cpu"],
+                                "engine_mem_limit": body["mem"]})
+    with pytest.raises(ValueError):
+        bundle_options.engine_size({"engine_cpu_limit": "1999m"})
+
+
+def test_the_pages_copy_of_the_engine_minimum_is_cores():
+    """fixtures.ts's copy of the engine minimum equals the served one."""
+    src = pathlib.Path(__file__).resolve().parent.parent / "frontend" / "src"
+    text = (src / "fixtures.ts").read_text()
+    body = re.search(r"export const ENGINE_MINIMUM: EngineMinimum = \{(.*?)\};",
+                     text, re.S)
+    assert body, "ENGINE_MINIMUM not found: was it renamed or moved?"
+    served = client.get("/api/engine-minimum").json()
+    assert dict(re.findall(r'(\w+): "([^"]+)"', body.group(1))) == served
+
+
+def test_the_page_s_manual_facts_leave_blank_ids_to_the_page():
+    """The page names blank ids beside its fields; the route's warnings do not
+    say them a second time."""
+    r = client.post("/api/facts/manual", json={"func_ids": ["performance"]})
+    said = " ".join(r.json()["warnings"])
+    assert "<HARBOR_ID>" not in said
+    assert "<SHIP_ID>" not in said
+
+
+def test_the_served_functionality_hints_are_plain_prose():
+    """The configure step shows each hint as text."""
+    for f in client.get("/api/functionalities").json():
+        assert "--" not in f["hint"]
+        assert "`" not in f["hint"]
 
 
 def test_a_location_a_test_cannot_start_on_says_so(monkeypatch):

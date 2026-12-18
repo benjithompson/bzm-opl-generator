@@ -128,6 +128,11 @@ describe("placeholderWarning", () => {
     expect(placeholderWarning([])).toBe("");
   });
 
+  it("is plain prose, since it renders as text", () => {
+    expect(placeholderWarning(["namespace", "proxy.https"]))
+      .not.toMatch(/`|--|->|\*/);
+  });
+
   it("agrees with itself about number", () => {
     const one = placeholderWarning(["namespace"]);
     expect(one).toContain("namespace (<NAMESPACE>) is empty");

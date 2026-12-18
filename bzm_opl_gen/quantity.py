@@ -1,9 +1,9 @@
 """Kubernetes resource quantities as numbers.
 
-Sizing checks have to compare values that arrive in different shapes: the
-customer writes engine limits as "2" and "8Gi", a node reports allocatable as
-"4" and "6088480Ki", and crane's own template uses "250m" and "512Mi". Parsing
-them to millicores / bytes is the only way those comparisons mean anything.
+Sizing checks compare values that arrive in different shapes: the customer
+writes engine limits as "2" and "8Gi", a node reports allocatable as "4" and
+"6088480Ki", and crane's own template uses "250m" and "512Mi". Each is parsed
+to millicores or bytes before it is compared.
 """
 
 import re

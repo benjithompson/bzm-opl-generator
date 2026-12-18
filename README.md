@@ -150,7 +150,8 @@ runs, the hosts it connects to, its RBAC rules, pod security, resources and
 secrets. `bzm-opl-gen review` prints it without writing a bundle
 ([docs/security-review.md](docs/security-review.md)).
 
-Also: `--format helm` for a chart ([docs/helm.md](docs/helm.md)),
+Also: `--format helm` for values for BlazeMeter's helm-crane chart, which the
+bundle carries ([docs/helm.md](docs/helm.md)),
 `--format docker` for one agent as one container
 ([docs/docker.md](docs/docker.md)), `--private-registry` plus `images --pull
 --mirror` for a cluster that pulls from your own registry, `images --save` and

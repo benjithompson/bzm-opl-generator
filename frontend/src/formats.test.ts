@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  bundleHolds,
   ignoredFor, isDocker, keysApply, optionApplies, OUTPUT_FORMATS, whyIgnored,
 } from "./formats";
 import { IGNORED_BY_FORMAT as IGNORED } from "./fixtures";
@@ -22,8 +23,11 @@ it("hides each platform's service-virtualization options from the other", () => 
   for (const format of ["manifests", "helm"]) {
     expect(isDocker(format)).toBe(false);
     const applies = (k: string) => optionApplies(k, format, IGNORED);
-    // Everything docker drops still reaches a cluster bundle.
-    for (const key of Object.keys(IGNORED.docker)) expect(applies(key)).toBe(true);
+    // Everything docker drops reaches a cluster bundle, unless that format
+    // drops it too (the helm-crane chart has no field for some).
+    for (const key of Object.keys(IGNORED.docker)) {
+      expect(applies(key)).toBe(!(key in IGNORED[format]));
+    }
     for (const key of svDockerKeys) expect(applies(key)).toBe(false);
     expect(groupsFor(OPTION_GROUPS, applies).map((g) => g.id))
       .toEqual(OPTION_GROUPS.map((g) => g.id).filter((id) => id !== "svDocker"));
@@ -128,5 +132,22 @@ describe("docker", () => {
     const unread = (k: string) => optionApplies(k, "docker", {});
     expect(unread("namespace")).toBe(true);
     expect(groupsFor(OPTION_GROUPS, unread)).toEqual(OPTION_GROUPS);
+  });
+});
+
+describe("bundleHolds", () => {
+  it("names each format's own files", () => {
+    expect(bundleHolds("manifests", {})).toBe("manifests + README");
+    expect(bundleHolds("helm", {})).toBe(
+      "the helm-crane chart + crane-values.yaml + bzm_secret.yaml + README");
+    expect(bundleHolds("docker", {})).toBe(
+      "bzm-opl-agent.sh + compose.yaml + bzm-opl-agent.env + README");
+  });
+  it("leaves out the credential file without use_secret, and adds the mirror "
+     + "script for a private registry", () => {
+    expect(bundleHolds("helm", { use_secret: false }))
+      .toBe("the helm-crane chart + crane-values.yaml + README");
+    expect(bundleHolds("docker", { use_secret: false, private_registry: "r.io" }))
+      .toBe("bzm-opl-agent.sh + compose.yaml + bzm-opl-image-mirror.sh + README");
   });
 });

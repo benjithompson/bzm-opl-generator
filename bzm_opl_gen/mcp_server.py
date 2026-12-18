@@ -201,7 +201,7 @@ DOC_SUMMARIES = {
                     "collect, and what each verdict means.",
     "capacity-planning.md": "Sizing a cluster for a load target, before there "
                             "is a cluster or an account to ask.",
-    "helm.md": "The chart output format, and managing the release afterwards.",
+    "helm.md": "The helm format: BlazeMeter's helm-crane chart and the values written for it.",
     "docker.md": "The docker output format: one agent as one container on a "
                  "host, and which options reach it.",
     "service-virtualization.md": "Mock-service locations: the ingress backends, "
@@ -277,8 +277,8 @@ def _no_secrets(options):
     return options
 
 
-# A former argument name, refused so a session using a cached description does
-# not silently get a placeholder where it expected a credential.
+# An argument name a session with a cached description may still send. Refused,
+# so that session does not silently get a placeholder instead of a credential.
 _RENAMED_TOKEN_ARG = "fetch_token"
 
 
@@ -316,8 +316,8 @@ _DEFAULT_NS = bundle_options.DEFAULT_OPTIONS["namespace"]
 
 # -- opl_location --------------------------------------------------------------
 
-# Older action names, kept working. The word is "agent"; `ship` survives only
-# in `ship_id`, BlazeMeter's own field name.
+# Aliases for earlier action names. The word is "agent"; `ship` stays only in
+# `ship_id`, BlazeMeter's own field name.
 LOCATION_ALIASES = {"create_ship": "create_agent"}
 
 LOCATION_ACTIONS = ("list", "show", "whoami", "create", "create_agent",
@@ -460,7 +460,7 @@ def _location_summary(loc):
 
 def _location_brief(loc):
     """One location as a listing entry: enough to choose one, with no per-agent
-    detail (which overflowed the result budget on large accounts).
+    detail, which overflows the result budget on large accounts.
 
     `agents_reporting` is null when no agent's state is known at all, since a
     0 there would read as "none alive"; it counts the vouched-for ones
@@ -587,8 +587,8 @@ def _bundle(action, args):
         options = _no_secrets(args.get("options") or {})
         rotate = bool(args.get("rotate_token"))
         # No `announce`: stdout is the JSON-RPC channel, so the rotation is
-        # reported afterwards in token_source and warnings. A client only for
-        # the branch that needs an account.
+        # reported afterwards in token_source and warnings. Only a rotation
+        # needs an account, so only it gets a client.
         built = core.build_bundle(
             facts, options, client=_client(args) if rotate else None,
             rotate=rotate, out_dir=out_dir, write=True)
@@ -685,10 +685,18 @@ def _after_generate(out_dir, options):
                 f"other, not both",
                 "opl_agent status, to see whether the agent reported in"]
     if options.get("output_format") == "helm":
-        return [f"helm install bzm-opl {out_dir}/helm "
-                f"-f {out_dir}/bzm-opl-values.yaml "
-                f"-n {options.get('namespace', _DEFAULT_NS)} --create-namespace",
-                "opl_agent status, once the release is up"]
+        o = {**bundle_options.DEFAULT_OPTIONS, **options}
+        ns = o["namespace"]
+        steps = [readme_parts.create_namespace_cmd(o)]
+        if o["use_secret"]:
+            steps.append(f"{bundle_options.cli(o)} -n {ns} apply -f "
+                         f"{out_dir}/{bundle_names.SECRET_FILE}")
+        return steps + [
+            f"helm install {bundle_names.HELM_RELEASE} "
+            f"{out_dir}/{bundle_names.CHART_DIR} -n {ns} "
+            f"-f {out_dir}/{bundle_names.HELM_VALUES_FILE}   (YOU run these; "
+            f"the README has the full list)",
+            "opl_agent status, once the release is up"]
     ns = options.get("namespace", _DEFAULT_NS)
     # The bundle's own namespace command and CLI binary (kubectl or oc).
     o = {**bundle_options.DEFAULT_OPTIONS, **options}

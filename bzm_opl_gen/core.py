@@ -302,6 +302,14 @@ def slot_minimums():
     return SLOT_MINIMUMS
 
 
+def engine_minimum():
+    """BlazeMeter's smallest engine, as the Kubernetes quantities a bundle
+    writes: {cpu, mem}. A bundle refuses a smaller engine size, and a location
+    override at or below it does not size the bundle."""
+    return {"cpu": quantity.format_cpu(footprint.ENGINE_MIN_CPU_MILLI),
+            "mem": quantity.format_memory(footprint.ENGINE_MIN_MEM_MB * 1024 ** 2)}
+
+
 def slots_refusal(func_ids, slots):
     """Why BlazeMeter would refuse a location with these funcIds and slots, or
     None if it would not."""
@@ -382,6 +390,11 @@ def update_location(client, harbor_id, **settings):
             f"and "
             f"anything else are BlazeMeter's own UI")
     wanted = {k: v for k, v in settings.items() if v is not None}
+    low = bundle_options.location_override_below_floor(wanted)
+    if low:
+        raise BadRequest(
+            f"{', '.join(f'{k} {v}' for k, v in low)} is below BlazeMeter's "
+            f"engine minimum of 2 CPU and 8192 MB")
     before = _upstream(client.private_location, harbor_id)
     was = _settings_of(before)
     if not wanted:
@@ -453,26 +466,28 @@ def release_pins(budget_s=None):
 
 
 def manual_facts(harbor_id=None, ship_id=None, func_ids=api.DEFAULT_FUNC_IDS,
-                 pin=True):
+                 pin=True, blank_ids=True):
     """Facts from ids read off the BlazeMeter UI, with no API key.
 
     Neither id is required or validated: a blank one becomes its marker (see
     facts.manual), for a location that does not exist yet. With `pin`, each
     image is pinned to its newest release in BlazeMeter's registry (bounded
-    by PIN_BUDGET_S); `warnings` says what that cannot tell.
+    by PIN_BUDGET_S); `warnings` says what that cannot tell. `blank_ids` False
+    leaves the blank ids out of `warnings`, for a caller that names them itself.
     """
     facts = facts_mod.manual(harbor_id, ship_id, func_ids=list(func_ids),
                              release_pins=release_pins() if pin else None)
     return {"facts": facts,
             "gui_images_incomplete": facts_mod.gui_images_incomplete(facts),
-            "warnings": facts_warnings(facts)}
+            "warnings": facts_warnings(facts, blank_ids=blank_ids)}
 
 
-def facts_warnings(facts):
+def facts_warnings(facts, blank_ids=True):
     """What these facts cannot tell a bundle, as sentences for whoever made them.
 
     A refused image list (the images are the catalogue's), a GUI location with
-    no browser image, and ids left blank (the bundle carries markers).
+    no browser image, and, with `blank_ids`, ids left blank (the bundle carries
+    markers).
     """
     out = []
     if facts_mod.image_list_state(facts) == facts_mod.IMAGE_LIST_UNREAD:
@@ -488,15 +503,23 @@ def facts_warnings(facts):
             "The account names the pinned build: gather facts with an API key, "
             "or add the key to IMAGE_OVERRIDES by hand. Fine against the public "
             "registry; against a private one the browser engines fail to pull.")
+    low = bundle_options.location_override_below_floor(facts)
+    if low:
+        named = " and ".join(f"{k} {v}" for k, v in low)
+        out.append(
+            f"the location sets {named}, below BlazeMeter's engine minimum of "
+            f"2 CPU and 8192 MB. Manifests keep engines at the minimum anyway; "
+            f"a docker agent and the helm-crane chart use the location's value. "
+            f"Clear or raise it in the location's settings in BlazeMeter.")
     out += _pin_warnings(facts.get("release_pins") or {})
     blank = [f"{k} ({markers.marker(k)})" for k, v in
              (("harbor_id", facts.get("harbor_id")),
               ("ship_id", sole_ship_id(facts))) if markers.is_placeholder(v)]
-    if blank:
+    if blank and blank_ids:
         out.append(
             f"{' and '.join(blank)} left blank, so every bundle generated from "
-            f"these facts carries the marker instead. The cluster refuses it -- "
-            f"a marker is not a legal label value -- so the bundle is for "
+            f"these facts carries the marker instead. The cluster refuses it, "
+            f"because a marker is not a legal label value. The bundle is for "
             f"review until the ids are filled in, or the facts re-made once the "
             f"location exists.")
     return out
@@ -1966,20 +1989,20 @@ FUNCTIONALITIES = [
     {
         "id": "performance",
         "label": "Performance",
-        "hint": "load tests -- engines started on demand",
+        "hint": "load tests, with engines started on demand",
         "namespace": "blazemeter",
     },
     {
         "id": "functionalGui",
         "label": "GUI Functional",
-        "hint": "browser tests -- a Selenium grid and browser pods "
+        "hint": "browser tests, with a Selenium grid and browser pods "
                 "beside the engine",
         "namespace": "blazemeter-gui",
     },
     {
         "id": "mockServices",
         "label": "Service Virtualization",
-        "hint": "virtual services / mocks -- needs an ingress",
+        "hint": "virtual services (mocks), which need an ingress",
         "namespace": "blazemeter-sv",
     },
 ]

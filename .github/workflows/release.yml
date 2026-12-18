@@ -97,15 +97,14 @@ jobs:
           whl = glob.glob("dist/*.whl")[0]
           names = zipfile.ZipFile(whl).namelist()
           missing = [p for p in ("bzm_opl_gen/templates/deployment.yaml",
-                                 # The chart is package data too, and its own
-                                 # subdirectory -- the templates/*.yaml glob
-                                 # does not recurse into it.
-                                 "bzm_opl_gen/templates/helm/Chart.yaml",
-                                 "bzm_opl_gen/templates/helm/values.yaml",
-                                 "bzm_opl_gen/templates/helm/templates/deployment.yaml",
-                                 # A leading-dot file is not matched by `*` in
-                                 # package-data and has to be named there.
-                                 "bzm_opl_gen/templates/helm/.helmignore",
+                                 # The chart is package data in its own
+                                 # subdirectories; the globs do not recurse.
+                                 "bzm_opl_gen/templates/helm-crane/Chart.yaml",
+                                 "bzm_opl_gen/templates/helm-crane/values.yaml",
+                                 "bzm_opl_gen/templates/helm-crane/templates/crane.yaml",
+                                 "bzm_opl_gen/templates/helm-crane/templates/tests/testhook.yaml",
+                                 # `*` does not match a leading dot.
+                                 "bzm_opl_gen/templates/helm-crane/.helmignore",
                                  "bzm_opl_gen/profiles/standard.json",
                                  "bzm_opl_gen/ui_dist/index.html")
                      if p not in names]

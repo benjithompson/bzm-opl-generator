@@ -3,7 +3,7 @@
 minute run finds out?
 
 gather() is the only impure part; every check is a pure function over its
-result. FAIL = the run cannot start. WARN = it starts and then bites you.
+result. FAIL = the run cannot start. WARN = it starts and fails later.
 """
 
 import os

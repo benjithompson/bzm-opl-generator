@@ -87,6 +87,14 @@ export interface SlotMinimum {
   message: string;
 }
 
+/** BlazeMeter's smallest engine, from /api/engine-minimum, as the quantities
+ *  a bundle writes. A bundle refuses a smaller size, and a location override
+ *  at or below it does not size the bundle. */
+export interface EngineMinimum {
+  cpu: string;
+  mem: string;
+}
+
 /** Where the value for one marked field comes from (generate's
  *  PLACEHOLDER_SOURCE). No severity: every marker must be filled before applying. */
 export interface PlaceholderSource {
@@ -352,6 +360,8 @@ export const api = {
    *  refuses nothing. */
   slotMinimums: () => req<Record<string, SlotMinimum>>(
     "GET", "/api/slot-minimums"),
+  /** The engine floor (footprint.ENGINE_MIN_*). */
+  engineMinimum: () => req<EngineMinimum>("GET", "/api/engine-minimum"),
   /** {NAME: owning option | null} for the variables a bundle writes itself
    *  (RESERVED_ENV), which `extra_env` refuses. */
   reservedEnv: () => req<Record<string, string | null>>("GET", "/api/reserved-env"),

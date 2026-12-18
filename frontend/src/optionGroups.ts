@@ -89,9 +89,9 @@ export function caModePatch(o: Options, mode: CaMode): OptionPatch {
 
 // -- engine sizing -----------------------------------------------------------
 // Presets for the sizing card. Not a group: generate always emits limits,
-// from the location's overrides when no option names them.
+// from the location's overrides when no option names them. None is below the
+// served engine minimum, which the custom fields are held to.
 export const ENGINE_SIZES = [
-  { id: "small", cpu: "1", mem: "4Gi", label: "Small — 1 CPU / 4Gi (dev clusters, light tests)" },
   { id: "standard", cpu: "2", mem: "8Gi", label: "Standard — 2 CPU / 8Gi (BlazeMeter default)" },
   { id: "large", cpu: "4", mem: "16Gi", label: "Large — 4 CPU / 16Gi (heavy scripts)" },
 ];

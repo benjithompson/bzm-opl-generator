@@ -9,14 +9,14 @@ describe("downloadPlan", () => {
   it("never rotates", () => {
     for (const b of ["given", "rotated", "placeholder"] as const) {
       // The request as sent: nothing left for a caller to convert.
-      expect(downloadPlan(report(b)).request).toEqual({ rotate_token: false });
+      expect(downloadPlan(report(b), false).request).toEqual({ rotate_token: false });
     }
     // ...including before the first preview, when there is no report at all.
-    expect(downloadPlan(null).request).toEqual({ rotate_token: false });
+    expect(downloadPlan(null, false).request).toEqual({ rotate_token: false });
   });
 
   it("says a bundle with no token cannot be applied yet", () => {
-    const plan = downloadPlan(report("placeholder"));
+    const plan = downloadPlan(report("placeholder"), false);
     expect(plan.incomplete).toBe(true);
     expect(plan.hint).toMatch(/fill it in/);
   });
@@ -25,25 +25,31 @@ describe("downloadPlan", () => {
   // `incomplete` is "unread", so no AUTH_TOKEN row appears.
   it("says the hint's cautious sentence before anything has been generated",
     () => {
-      expect(downloadPlan(null).hint).toMatch(/left as a placeholder/);
+      expect(downloadPlan(null, false).hint).toMatch(/as its marker, <AUTH_TOKEN>/);
+    });
+
+  it("names a token already in the field before anything has been generated",
+    () => {
+      expect(downloadPlan(null, true).hint).toMatch(/AUTH_TOKEN from step 1/);
+      expect(downloadPlan(null, true).incomplete).toBe("unread");
     });
 
   it("does not claim the token is missing before anything has been generated",
     () => {
-      expect(downloadPlan(null).incomplete).toBe("unread");
+      expect(downloadPlan(null, false).incomplete).toBe("unread");
     });
 
   it("treats a token in the form as complete", () => {
-    const plan = downloadPlan(report("given"));
+    const plan = downloadPlan(report("given"), true);
     expect(plan).toMatchObject({
       request: { rotate_token: false }, incomplete: false });
-    expect(plan.hint).toMatch(/generated AUTH_TOKEN/);
+    expect(plan.hint).toMatch(/AUTH_TOKEN from step 1/);
   });
 
   // The branches differ in what they say though every request is the same.
   it("keeps the branches apart even though they send the same request", () => {
-    expect(downloadPlan(report("reused")).hint).toMatch(/already in that folder/);
-    expect(downloadPlan(report("reused")).incomplete).toBe(false);
+    expect(downloadPlan(report("reused"), false).hint).toMatch(/already in that folder/);
+    expect(downloadPlan(report("reused"), false).incomplete).toBe(false);
   });
 });
 

@@ -64,7 +64,7 @@ bzm_opl_gen/
   quantity.py         k8s CPU/memory quantities as numbers
   service.py          the macOS LaunchAgent `ui --install-service` writes
   ui_build.py         the fingerprint a frontend build records, and how to recompute it
-  templates/          per-object templates, plus templates/helm/ (the chart)
+  templates/          per-object templates, plus templates/helm-crane/ (BlazeMeter's chart, unchanged)
   profiles/           option profiles (standard | private-registry | proxy-ca)
   ui_dist/            prebuilt web UI, shipped in the wheel
 frontend/             web UI source (React); `npm run build` refreshes ui_dist/
@@ -80,13 +80,14 @@ examples/             sample facts + api-key placeholder (the no-account path)
 check the live rig performs has an offline counterpart that fakes the cluster
 or API response. **Add one whenever you add a live check.**
 
-**Helm parity** (`python tests/helm_parity.py`) — renders every option
-combination in its `CASES` table as both `--format manifests` and
-`--format helm` and requires the same objects out of each. Not pytest, and its
-own CI job: it shells out to `helm`, and a test that skips when a binary is
-missing would report a pass having tested nothing. Every judgement in
-`templates/*.yaml` is restated in Go templates, so **touch either and run
-this**. `tests/test_helm.py` is its offline counterpart.
+**Helm parity** (`python tests/helm_parity.py`) — renders BlazeMeter's
+helm-crane chart with the values `--format helm` writes, for every case in its
+`CASES` table, and requires what `render_helm.objects()` models: crane's env,
+image and security contexts, the RBAC rules and the CA ConfigMap. Not pytest,
+and its own CI job: it shells out to `helm`, and a test that skips when a
+binary is missing would report a pass having tested nothing. **Touch
+`render_helm.py` or update the vendored chart and run this.**
+`tests/test_helm.py` is its offline counterpart.
 
 **Docker compose** — a docker bundle's `compose.yaml` and `bzm-opl-agent.sh` are
 checked twice, for different questions:
@@ -197,7 +198,7 @@ client-side — a seatbelt, not a lock.
 - Comments state current behaviour and, where it is not obvious, the reason —
   in one to three lines. No history: the commit log and CHANGELOG hold that.
 - CI is four jobs and all must be green: the offline suite on Python 3.10 (the
-  declared floor) and 3.13; helm parity, which lints the chart first; the docker
+  declared floor) and 3.13; helm parity; the docker
   compose validity check; and the frontend's tests and typecheck. **No run at
   all is not a pass** — webhooks can be dropped, and re-pushing an unchanged ref
   emits nothing. Start one by hand: `gh workflow run tests.yml --ref <branch>`.

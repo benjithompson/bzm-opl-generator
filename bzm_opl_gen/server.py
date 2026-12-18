@@ -288,8 +288,10 @@ class ManualFactsIn(BaseModel):
 
 @app.post("/api/facts/manual", description=core.manual_facts.__doc__)
 def manual_facts(m: ManualFactsIn):
-    """Needs no key: that is the point of the manual path."""
-    return core.manual_facts(m.harbor_id, m.ship_id, func_ids=m.func_ids)
+    """Needs no key: that is the point of the manual path. The page names the
+    blank ids itself, beside the fields, so the warnings leave them out."""
+    return core.manual_facts(m.harbor_id, m.ship_id, func_ids=m.func_ids,
+                             blank_ids=False)
 
 @app.get("/api/status", description=core.agent_status.__doc__)
 def agent_status(harbor_id: str, ship_id: str, client: Client):
@@ -449,6 +451,10 @@ def sv_constants():
 @app.get("/api/slot-minimums", description=core.slot_minimums.__doc__)
 def slot_minimums():
     return core.slot_minimums()
+
+@app.get("/api/engine-minimum", description=core.engine_minimum.__doc__)
+def engine_minimum():
+    return core.engine_minimum()
 
 @app.get("/api/ignored-options", description=core.ignored_options.__doc__)
 def ignored_options():
